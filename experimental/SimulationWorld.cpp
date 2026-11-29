@@ -32,7 +32,7 @@ bool storeFloat(double value, float& result)
 	return true;
 }
 
-bool resolveContact(SphereBody& first, SphereBody& second, float restitution)
+bool resolveContact(SphereBody& first, SphereBody& second, float restitution, float bounceThreshold)
 {
 	if (first.isStatic && second.isStatic) return true;
 	std::array<double, 3> normal{};
@@ -57,7 +57,8 @@ bool resolveContact(SphereBody& first, SphereBody& second, float restitution)
 	for (std::size_t axis = 0; axis < 3; ++axis) {
 		relativeSpeed += (static_cast<double>(second.velocity[axis]) - first.velocity[axis]) * normal[axis];
 	}
-	const double impulse = relativeSpeed < 0.0 ? -(1.0 + restitution) * relativeSpeed : 0.0;
+	const double bounce = -relativeSpeed >= bounceThreshold ? restitution : 0.0;
+	const double impulse = relativeSpeed < 0.0 ? -(1.0 + bounce) * relativeSpeed : 0.0;
 	for (std::size_t axis = 0; axis < 3; ++axis) {
 		if (!storeFloat(static_cast<double>(first.position[axis]) - penetration * firstWeight * normal[axis], first.position[axis]) ||
 			!storeFloat(static_cast<double>(second.position[axis]) + penetration * secondWeight * normal[axis], second.position[axis]) ||
@@ -70,14 +71,14 @@ bool resolveContact(SphereBody& first, SphereBody& second, float restitution)
 }
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
-	unsigned int contactIterations, float restitution)
+	unsigned int contactIterations, float restitution, float bounceThreshold)
 	: capacity_(capacity), fixedStepSeconds_(fixedStepSeconds), gravity_(gravity), contactIterations_(contactIterations),
-	  restitution_(restitution)
+	  restitution_(restitution), bounceThreshold_(bounceThreshold)
 {
 	if (!std::isfinite(fixedStepSeconds_) || fixedStepSeconds_ <= 0.0f || !finiteVector(gravity_) ||
 		contactIterations_ == 0 || contactIterations_ > 32 || !std::isfinite(restitution_) ||
-		restitution_ < 0.0f || restitution_ > 1.0f) {
-		throw std::invalid_argument("Invalid simulation timestep, gravity, contact iterations, or restitution");
+		restitution_ < 0.0f || restitution_ > 1.0f || !std::isfinite(bounceThreshold_) || bounceThreshold_ < 0.0f) {
+		throw std::invalid_argument("Invalid simulation timestep, gravity, contact iterations, restitution, or bounce threshold");
 	}
 	bodies_.reserve(capacity_);
 	staged_.reserve(capacity_);
@@ -284,7 +285,8 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 	if (!finiteVector(next.position) || !finiteVector(next.velocity)) return false;
 	if (next.position[1] <= next.radius) {
 		next.position[1] = next.radius;
-		if (next.velocity[1] < 0.0f) next.velocity[1] = -next.velocity[1] * restitution_;
+		if (next.velocity[1] < 0.0f)
+			next.velocity[1] = -next.velocity[1] >= bounceThreshold_ ? -next.velocity[1] * restitution_ : 0.0f;
 	}
 	return true;
 }
@@ -301,13 +303,14 @@ bool SimulationWorld::step()
 	for (unsigned int iteration = 0; iteration < contactIterations_; ++iteration) {
 		for (std::size_t first = 0; first < staged_.size(); ++first) {
 			for (std::size_t second = first + 1; second < staged_.size(); ++second) {
-				if (!resolveContact(staged_[first], staged_[second], restitution_)) return false;
+				if (!resolveContact(staged_[first], staged_[second], restitution_, bounceThreshold_)) return false;
 			}
 		}
 		for (SphereBody& body : staged_) {
 			if (!body.isStatic && body.position[1] <= body.radius) {
 				body.position[1] = body.radius;
-				if (body.velocity[1] < 0.0f) body.velocity[1] = -body.velocity[1] * restitution_;
+				if (body.velocity[1] < 0.0f)
+					body.velocity[1] = -body.velocity[1] >= bounceThreshold_ ? -body.velocity[1] * restitution_ : 0.0f;
 			}
 		}
 	}
@@ -320,7 +323,7 @@ bool SimulationWorld::step()
 
 WorldConfiguration SimulationWorld::configuration() const noexcept
 {
-	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_};
+	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_, bounceThreshold_};
 }
 
 std::size_t SimulationWorld::bodyCount() const noexcept
