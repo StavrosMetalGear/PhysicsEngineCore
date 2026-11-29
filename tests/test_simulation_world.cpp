@@ -314,6 +314,37 @@ int main()
 		observedSecond.position == huge.position && observedSecond.velocity == huge.velocity && !observedSecond.isStatic,
 		"static contact overflow rolls back both bodies");
 
+	SimulationWorld snapshots(3, 0.125f, {0.0f, 0.0f, 0.0f});
+	SphereSnapshot copies[3]{};
+	std::size_t snapshotCount = 99;
+	CHECK(snapshots.copySpheres(nullptr, 0, snapshotCount) && snapshotCount == 0, "empty snapshot count");
+	const BodyId snapshotA = snapshots.addSphere(initial);
+	const BodyId snapshotB = snapshots.addSphere(secondInitial);
+	const BodyId snapshotC = snapshots.addSphere(obstacle);
+	CHECK(snapshotA != invalidBodyId && snapshotB != invalidBodyId && snapshotC != invalidBodyId,
+		"snapshot bodies added");
+	copies[1].id = 99;
+	CHECK(snapshots.copySpheres(copies, 1, snapshotCount) && snapshotCount == 3 &&
+		copies[0].id == snapshotA && copies[1].id == 99, "truncated snapshot reports total without overwriting");
+	CHECK(snapshots.copySpheres(nullptr, 0, snapshotCount) && snapshotCount == 3, "count-only snapshot");
+	snapshotCount = 99;
+	CHECK(!snapshots.copySpheres(nullptr, 1, snapshotCount) && snapshotCount == 99, "invalid snapshot leaves total unchanged");
+	CHECK(snapshots.copySpheres(copies, 3, snapshotCount) && snapshotCount == 3 &&
+		copies[0].id == snapshotA && copies[1].id == snapshotB && copies[2].id == snapshotC &&
+		copies[0].body.position == initial.position && copies[0].body.velocity == initial.velocity &&
+		copies[0].body.radius == initial.radius && !copies[0].body.isStatic && copies[2].body.isStatic,
+		"snapshot copies ordered IDs and state");
+	for (const SphereSnapshot& copy : copies) {
+		if (!copy.body.isStatic) CHECK(snapshots.removeSphere(copy.id), "remove while iterating caller snapshot");
+	}
+	CHECK(snapshots.bodyCount() == 1 && snapshots.step() && snapshots.getSphere(snapshotC, observed) &&
+		observed.position == obstacle.position && copies[0].id == snapshotA && copies[0].body.position == initial.position,
+		"snapshot remains unchanged after removals and stepping");
+	const BodyId snapshotReplacement = snapshots.addSphere(initial);
+	CHECK(snapshotReplacement > snapshotC && snapshots.copySpheres(copies, 3, snapshotCount) && snapshotCount == 2 &&
+		copies[0].id == snapshotC && copies[1].id == snapshotReplacement,
+		"fresh snapshot reflects removal and replacement order");
+
 	SimulationWorld queries(3, 0.125f, {0.0f, 0.0f, 0.0f});
 	const BodyId queryA = queries.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
 	const BodyId queryB = queries.addSphere({{1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});

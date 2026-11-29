@@ -17,6 +17,11 @@ struct SphereBody {
 	bool isStatic = false;
 };
 
+struct SphereSnapshot {
+	BodyId id;
+	SphereBody body;
+};
+
 class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
@@ -24,6 +29,7 @@ public:
 
 	BodyId addSphere(const SphereBody& body);
 	bool getSphere(BodyId id, SphereBody& body) const;
+	bool copySpheres(SphereSnapshot* results, std::size_t resultCapacity, std::size_t& totalBodies) const;
 	bool querySphere(const std::array<float, 3>& center, float radius,
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);

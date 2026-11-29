@@ -382,6 +382,10 @@ add_executable(simulation_world_example examples/simulation_world.cpp)
 target_link_libraries(simulation_world_example PRIVATE phase17_simulation_world)
 add_test(NAME simulation_world_example COMMAND simulation_world_example)
 
+add_executable(simulation_scene_example examples/simulation_scene.cpp)
+target_link_libraries(simulation_scene_example PRIVATE phase17_simulation_world)
+add_test(NAME simulation_scene_example COMMAND simulation_scene_example)
+
 add_executable(test_engine_integration tests/test_engine_integration.cpp)
 target_link_libraries(test_engine_integration PRIVATE PhysicsEngine)
 target_include_directories(test_engine_integration PRIVATE

@@ -98,6 +98,18 @@ bool SimulationWorld::getSphere(BodyId id, SphereBody& body) const
 	return false;
 }
 
+bool SimulationWorld::copySpheres(SphereSnapshot* results, std::size_t resultCapacity, std::size_t& totalBodies) const
+{
+	if (resultCapacity != 0 && results == nullptr) return false;
+	std::size_t count = 0;
+	for (const Entry& entry : bodies_) {
+		if (count == resultCapacity) break;
+		results[count++] = {entry.id, entry.body};
+	}
+	totalBodies = bodies_.size();
+	return true;
+}
+
 bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radius,
 	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const
 {
