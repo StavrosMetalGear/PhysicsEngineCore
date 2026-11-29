@@ -1,4 +1,5 @@
 #include "SimulationWorld.h"
+#include "physics/Sphere.h"
 
 #include <cmath>
 #include <limits>
@@ -117,14 +118,10 @@ bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radi
 		(resultCapacity != 0 && results == nullptr)) return false;
 
 	std::size_t count = 0;
+	const Sphere query{center, radius};
 	for (const Entry& entry : bodies_) {
-		double distanceSquared = 0.0;
-		for (std::size_t axis = 0; axis < 3; ++axis) {
-			const double difference = static_cast<double>(entry.body.position[axis]) - center[axis];
-			distanceSquared += difference * difference;
-		}
-		const double radiusSum = static_cast<double>(radius) + entry.body.radius;
-		if (distanceSquared <= radiusSum * radiusSum) {
+		const Sphere sphere{entry.body.position, entry.body.radius};
+		if (query.intersects(sphere)) {
 			if (count < resultCapacity) results[count] = entry.id;
 			++count;
 		}
@@ -142,21 +139,63 @@ bool SimulationWorld::queryAabb(const std::array<float, 3>& minimum, const std::
 	}
 
 	std::size_t count = 0;
+	const AABB box{minimum, maximum};
 	for (const Entry& entry : bodies_) {
-		double distanceSquared = 0.0;
-		for (std::size_t axis = 0; axis < 3; ++axis) {
-			const double coordinate = entry.body.position[axis];
-			const double delta = coordinate < minimum[axis] ? static_cast<double>(minimum[axis]) - coordinate :
-				(coordinate > maximum[axis] ? coordinate - static_cast<double>(maximum[axis]) : 0.0);
-			distanceSquared += delta * delta;
-		}
-		const double radius = entry.body.radius;
-		if (distanceSquared <= radius * radius) {
+		const Sphere sphere{entry.body.position, entry.body.radius};
+		if (intersects_aabb_sphere(box, sphere)) {
 			if (count < resultCapacity) results[count] = entry.id;
 			++count;
 		}
 	}
 	totalMatches = count;
+	return true;
+}
+
+bool SimulationWorld::querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+	SphereSegmentHit& hit, BodyId ignoredBody) const
+{
+	if (!finiteVector(start) || !finiteVector(end)) return false;
+
+	std::array<double, 3> direction{};
+	double lengthSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		direction[axis] = static_cast<double>(end[axis]) - start[axis];
+		lengthSquared += direction[axis] * direction[axis];
+	}
+	SphereSegmentHit closest{invalidBodyId, 0.0f};
+	double closestFraction = 0.0;
+	for (const Entry& entry : bodies_) {
+		if (entry.id == ignoredBody) continue;
+		std::array<double, 3> offset{};
+		double distanceSquared = 0.0;
+		double projection = 0.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			offset[axis] = static_cast<double>(entry.body.position[axis]) - start[axis];
+			distanceSquared += offset[axis] * offset[axis];
+			projection += offset[axis] * direction[axis];
+		}
+		const double radius = entry.body.radius;
+		const double radiusSquared = radius * radius;
+		double fraction = 0.0;
+		if (distanceSquared > radiusSquared) {
+			if (lengthSquared == 0.0 || projection <= 0.0) continue;
+			const double centerFraction = projection / lengthSquared;
+			double perpendicularSquared = 0.0;
+			for (std::size_t axis = 0; axis < 3; ++axis) {
+				const double perpendicular = offset[axis] - centerFraction * direction[axis];
+				perpendicularSquared += perpendicular * perpendicular;
+			}
+			if (perpendicularSquared > radiusSquared) continue;
+			fraction = centerFraction - std::sqrt((radiusSquared - perpendicularSquared) / lengthSquared);
+			if (fraction < 0.0) fraction = 0.0;
+			if (fraction > 1.0) continue;
+		}
+		if (closest.id == invalidBodyId || fraction < closestFraction) {
+			closest = {entry.id, static_cast<float>(fraction)};
+			closestFraction = fraction;
+		}
+	}
+	hit = closest;
 	return true;
 }
 

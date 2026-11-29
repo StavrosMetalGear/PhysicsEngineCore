@@ -373,14 +373,27 @@ target_include_directories(PhysicsEngineTest PRIVATE
 # ── Unified API integration test ─────────────────────────────────────────────
 add_library(phase17_simulation_world STATIC experimental/SimulationWorld.cpp)
 target_include_directories(phase17_simulation_world PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(phase17_simulation_world PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_executable(test_simulation_world tests/test_simulation_world.cpp)
 target_link_libraries(test_simulation_world PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_world COMMAND test_simulation_world)
 
+add_executable(test_simulation_contacts tests/test_simulation_contacts.cpp)
+target_link_libraries(test_simulation_contacts PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_contacts COMMAND test_simulation_contacts)
+
+add_executable(test_simulation_segment tests/test_simulation_segment.cpp)
+target_link_libraries(test_simulation_segment PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_segment COMMAND test_simulation_segment)
+
 add_executable(test_simulation_replay tests/test_simulation_replay.cpp)
 target_link_libraries(test_simulation_replay PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_replay COMMAND test_simulation_replay)
+
+add_executable(test_simulation_replay_recovery tests/test_simulation_replay_recovery.cpp)
+target_link_libraries(test_simulation_replay_recovery PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_replay_recovery COMMAND test_simulation_replay_recovery)
 
 add_executable(simulation_world_example examples/simulation_world.cpp)
 target_link_libraries(simulation_world_example PRIVATE phase17_simulation_world)
@@ -464,6 +477,9 @@ add_test(NAME test_obb COMMAND test_obb)
 add_executable(test_sphere tests/test_sphere.cpp)
 target_include_directories(test_sphere PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME test_sphere COMMAND test_sphere)
+add_executable(test_sphere_robust tests/test_sphere_robust.cpp)
+target_include_directories(test_sphere_robust PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME test_sphere_robust COMMAND test_sphere_robust)
 # ── Narrowphase collision test ───────────────────────────────────────────────
 add_executable(test_narrowphase tests/test_narrowphase.cpp)
 target_include_directories(test_narrowphase PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

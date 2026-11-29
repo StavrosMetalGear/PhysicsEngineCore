@@ -2,6 +2,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 struct AABB {
     std::array<float, 3> min; // Minimum x, y, z

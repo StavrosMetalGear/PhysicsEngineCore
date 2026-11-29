@@ -22,6 +22,10 @@ int main()
 	if (!world.querySphere(state.position, 0.5f, nearby, 2, count) || count != 2 ||
 		nearby[0] != player || nearby[1] != obstacle) return 1;
 
+	SphereSegmentHit sight{};
+	if (!world.querySegment(state.position, {3.0f, 0.5f, 0.0f}, sight, player) ||
+		sight.id != obstacle || sight.fraction != 0.25f) return 1;
+
 	if (!world.removeSphere(obstacle) || world.getSphere(obstacle, state) ||
 		!world.setSphereVelocity(player, {2.0f, 0.0f, 0.0f})) return 1;
 	for (int tick = 0; tick < 4; ++tick) {
@@ -29,7 +33,9 @@ int main()
 	}
 	if (!world.getSphere(player, state) || state.position[0] != 2.0f || state.position[1] != 0.5f ||
 		!world.querySphere(state.position, 0.5f, nearby, 2, count) || count != 1 || nearby[0] != player) return 1;
+	if (!world.querySegment(state.position, {3.0f, 0.5f, 0.0f}, sight, player) ||
+		sight.id != invalidBodyId) return 1;
 
-	std::cout << "Player stopped at the obstacle, then moved after its removal.\n";
+	std::cout << "Player detected and stopped at the obstacle, then moved after its removal.\n";
 	return 0;
 }

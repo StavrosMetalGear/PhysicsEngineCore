@@ -5,8 +5,14 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace physics::experimental;
+
+static_assert(!std::is_copy_constructible_v<SimulationWorld> && !std::is_copy_assignable_v<SimulationWorld>,
+	"worlds cannot be copied");
+static_assert(!std::is_move_constructible_v<SimulationWorld> && !std::is_move_assignable_v<SimulationWorld>,
+	"worlds cannot be moved");
 
 #define CHECK(condition, message) \
 	do { if (!(condition)) { std::cerr << "FAIL: " << message << '\n'; return 1; } } while (false)
@@ -55,6 +61,13 @@ int main()
 	const SphereBody initial{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
 	const BodyId first = world.addSphere(initial);
 	CHECK(first != invalidBodyId && world.bodyCount() == 1 && world.stepCount() == 0, "body added without advancing tick");
+	SimulationWorld independent(1, 0.1f, {0.0f, 0.0f, 0.0f});
+	const SphereBody independentBody{{9.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f};
+	const BodyId independentId = independent.addSphere(independentBody);
+	SphereBody independentState{};
+	CHECK(independentId == first && independent.getSphere(first, independentState) &&
+		independentState.position == independentBody.position,
+		"independent worlds may assign the same numeric id to different bodies");
 	SphereBody invalid = initial;
 	invalid.radius = 0.0f;
 	CHECK(world.addSphere(invalid) == invalidBodyId && world.bodyCount() == 1, "invalid radius rejected");
@@ -447,6 +460,14 @@ int main()
 	CHECK(extremeQueryId != invalidBodyId && extremeQuery.querySphere({-maximum, maximum, 0.0f}, maximum,
 		matches, 3, matchCount) && matchCount == 1 && matches[0] == extremeQueryId,
 		"query handles finite extreme touching values");
+	CHECK(extremeQuery.querySphere({-maximum, -maximum, 0.0f}, maximum, matches, 3, matchCount) &&
+		matchCount == 0, "query rejects extreme separated spheres");
+	const float tiny = std::numeric_limits<float>::min();
+	SimulationWorld tinyQuery(1, 0.125f, {0.0f, 0.0f, 0.0f});
+	CHECK(tinyQuery.addSphere({{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, tiny, true}) != invalidBodyId &&
+		tinyQuery.querySphere({4.0f * tiny, 0.0f, 0.0f}, tiny, matches, 3, matchCount) && matchCount == 0 &&
+		tinyQuery.queryAabb({4.0f * tiny, 0.0f, 0.0f}, {4.0f * tiny, 0.0f, 0.0f}, matches, 3, matchCount) &&
+		matchCount == 0, "tiny separated overlap queries do not underflow");
 
 	SimulationWorld regions(4, 0.125f, {0.0f, 0.0f, 0.0f});
 	const BodyId regionA = regions.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});

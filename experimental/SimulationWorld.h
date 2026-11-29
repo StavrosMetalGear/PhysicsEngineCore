@@ -22,6 +22,11 @@ struct SphereSnapshot {
 	SphereBody body;
 };
 
+struct SphereSegmentHit {
+	BodyId id;
+	float fraction;
+};
+
 struct WorldConfiguration {
 	std::size_t capacity;
 	float fixedStepSeconds;
@@ -33,6 +38,10 @@ class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
 		unsigned int contactIterations = 1);
+	SimulationWorld(const SimulationWorld&) = delete;
+	SimulationWorld& operator=(const SimulationWorld&) = delete;
+	SimulationWorld(SimulationWorld&&) = delete;
+	SimulationWorld& operator=(SimulationWorld&&) = delete;
 
 	BodyId addSphere(const SphereBody& body);
 	bool getSphere(BodyId id, SphereBody& body) const;
@@ -41,6 +50,8 @@ public:
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
+	bool querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+		SphereSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
 	bool applySphereImpulse(BodyId id, const std::array<float, 3>& impulse);
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
