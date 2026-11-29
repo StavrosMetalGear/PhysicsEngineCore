@@ -33,6 +33,7 @@ public:
 	bool querySphere(const std::array<float, 3>& center, float radius,
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
+	bool applySphereImpulse(BodyId id, const std::array<float, 3>& impulse);
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
 	bool removeSphere(BodyId id);
 	bool step();

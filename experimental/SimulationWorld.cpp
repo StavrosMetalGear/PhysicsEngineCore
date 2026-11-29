@@ -146,6 +146,23 @@ bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& v
 	return false;
 }
 
+bool SimulationWorld::applySphereImpulse(BodyId id, const std::array<float, 3>& impulse)
+{
+	if (!finiteVector(impulse)) return false;
+	for (Entry& entry : bodies_) {
+		if (entry.id == id) {
+			if (entry.body.isStatic) return false;
+			std::array<float, 3> velocity{};
+			for (std::size_t axis = 0; axis < 3; ++axis) {
+				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) + impulse[axis], velocity[axis])) return false;
+			}
+			entry.body.velocity = velocity;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool SimulationWorld::setSpherePosition(BodyId id, const std::array<float, 3>& position)
 {
 	if (!finiteVector(position)) return false;

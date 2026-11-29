@@ -128,6 +128,36 @@ int main()
 		controlled.getSphere(controlledReplacement, observed) && observed.velocity == initial.velocity,
 		"stale velocity target cannot modify replacement");
 
+	SimulationWorld impulses(2, 0.125f, {0.0f, -8.0f, 0.0f});
+	const SphereBody impulseBody{{0.0f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
+	const BodyId impulseId = impulses.addSphere(impulseBody);
+	const BodyId impulseStatic = impulses.addSphere({{10.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f, true});
+	CHECK(impulseId != invalidBodyId && impulseStatic != invalidBodyId &&
+		impulses.applySphereImpulse(impulseId, {2.0f, 4.0f, -1.0f}) && impulses.stepCount() == 0 &&
+		impulses.getSphere(impulseId, observed) && observed.position == impulseBody.position &&
+		near(observed.velocity[0], 3.0f) && near(observed.velocity[1], 4.0f) && near(observed.velocity[2], -1.0f),
+		"impulse immediately adds unit-mass velocity without stepping");
+	CHECK(!impulses.applySphereImpulse(invalidBodyId, {1.0f, 0.0f, 0.0f}) &&
+		!impulses.applySphereImpulse(impulseStatic, {1.0f, 0.0f, 0.0f}) &&
+		!impulses.applySphereImpulse(impulseId, {0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}) &&
+		!impulses.applySphereImpulse(impulseId, {0.0f, 0.0f, std::numeric_limits<float>::infinity()}) &&
+		impulses.getSphere(impulseId, observed) && near(observed.velocity[0], 3.0f) && near(observed.velocity[1], 4.0f),
+		"invalid impulses leave velocity unchanged");
+	CHECK(impulses.step() && impulses.getSphere(impulseId, observed) && near(observed.position[0], 0.375f) &&
+		near(observed.position[1], 0.875f) && near(observed.velocity[1], 3.0f), "impulse then gravity advances body");
+	CHECK(impulses.removeSphere(impulseId) && !impulses.applySphereImpulse(impulseId, {1.0f, 0.0f, 0.0f}),
+		"removed impulse target rejected");
+	const BodyId impulseReplacement = impulses.addSphere(impulseBody);
+	CHECK(impulseReplacement != invalidBodyId && !impulses.applySphereImpulse(impulseId, {1.0f, 0.0f, 0.0f}) &&
+		impulses.getSphere(impulseReplacement, observed) && observed.velocity == impulseBody.velocity,
+		"stale impulse target cannot affect replacement");
+	const float maxImpulse = std::numeric_limits<float>::max();
+	CHECK(impulses.setSphereVelocity(impulseReplacement, {0.0f, maxImpulse, 0.0f}) &&
+		!impulses.applySphereImpulse(impulseReplacement, {1.0f, maxImpulse, 1.0f}) &&
+		impulses.getSphere(impulseReplacement, observed) && observed.velocity[0] == 0.0f &&
+		observed.velocity[1] == maxImpulse && observed.velocity[2] == 0.0f,
+		"impulse overflow rolls back all velocity components");
+
 	SimulationWorld teleported(2, 0.1f, {0.0f, 0.0f, 0.0f});
 	const BodyId movedId = teleported.addSphere(initial);
 	const BodyId stillId = teleported.addSphere(secondInitial);
@@ -176,6 +206,13 @@ int main()
 		commandedContact.getSphere(commandedLeft, observed) && commandedContact.getSphere(commandedRight, observedSecond) &&
 		near(observed.velocity[0], 0.0f) && near(observedSecond.velocity[0], 0.0f),
 		"contact response applies to commanded velocities");
+	SimulationWorld impulseContact(2, 0.125f, {0.0f, 0.0f, 0.0f});
+	const BodyId impulseMover = impulseContact.addSphere({{-1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	const BodyId impulseObstacle = impulseContact.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f, true});
+	CHECK(impulseObstacle != invalidBodyId && impulseContact.applySphereImpulse(impulseMover, {1.0f, 0.0f, 0.0f}) &&
+		impulseContact.step() && impulseContact.getSphere(impulseMover, observed) &&
+		near(observed.position[0], -1.0f) && near(observed.velocity[0], 0.0f),
+		"static contact responds to impulse-driven motion");
 
 	SimulationWorld overflow(2, 2.0f, {0.0f, 0.0f, 0.0f});
 	const BodyId safe = overflow.addSphere(initial);
