@@ -432,6 +432,43 @@ int main()
 		matches, 3, matchCount) && matchCount == 1 && matches[0] == extremeQueryId,
 		"query handles finite extreme touching values");
 
+	SimulationWorld regions(4, 0.125f, {0.0f, 0.0f, 0.0f});
+	const BodyId regionA = regions.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	const BodyId regionB = regions.addSphere({{1.5f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f, true});
+	const BodyId regionC = regions.addSphere({{1.4f, 3.4f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	CHECK(regionA != invalidBodyId && regionB != invalidBodyId && regionC != invalidBodyId, "region bodies added");
+	BodyId regionMatches[4] = {99, 99, 99, 99};
+	std::size_t regionCount = 99;
+	CHECK(regions.queryAabb({-1.0f, 1.0f, -1.0f}, {1.0f, 3.0f, 1.0f}, regionMatches, 4, regionCount) &&
+		regionCount == 2 && regionMatches[0] == regionA && regionMatches[1] == regionB && regionMatches[2] == 99,
+		"region includes interior and face contact but rejects bounding-box corner false positive");
+	regionMatches[1] = 77;
+	CHECK(regions.queryAabb({-1.0f, 1.0f, -1.0f}, {1.0f, 3.0f, 1.0f}, regionMatches, 1, regionCount) &&
+		regionCount == 2 && regionMatches[0] == regionA && regionMatches[1] == 77, "region reports truncated results");
+	CHECK(regions.queryAabb({1.0f, 2.0f, 0.0f}, {1.0f, 2.0f, 0.0f}, nullptr, 0, regionCount) && regionCount == 1,
+		"degenerate point box includes touching sphere");
+	CHECK(regions.queryAabb({10.0f, 10.0f, 10.0f}, {11.0f, 11.0f, 11.0f}, nullptr, 0, regionCount) &&
+		regionCount == 0, "empty region");
+	regionCount = 99;
+	regionMatches[0] = 77;
+	CHECK(!regions.queryAabb({1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 1.0f}, regionMatches, 4, regionCount) &&
+		!regions.queryAabb({0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}, {1.0f, 1.0f, 1.0f}, regionMatches, 4, regionCount) &&
+		!regions.queryAabb({0.0f, 0.0f, 0.0f}, {1.0f, std::numeric_limits<float>::infinity(), 1.0f}, regionMatches, 4, regionCount) &&
+		!regions.queryAabb({0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, nullptr, 1, regionCount) &&
+		regionCount == 99 && regionMatches[0] == 77, "invalid region queries leave outputs unchanged");
+	CHECK(regions.removeSphere(regionA) && regions.setSpherePosition(regionC, {0.0f, 2.0f, 0.0f}) &&
+		regions.queryAabb({-1.0f, 1.0f, -1.0f}, {1.0f, 3.0f, 1.0f}, regionMatches, 4, regionCount) &&
+		regionCount == 2 && regionMatches[0] == regionB && regionMatches[1] == regionC,
+		"region reflects removal and teleport in insertion order");
+	CHECK(regions.setSphereVelocity(regionC, {-16.0f, 0.0f, 0.0f}) && regions.step() &&
+		regions.queryAabb({-2.0f, 2.0f, 0.0f}, {-2.0f, 2.0f, 0.0f}, regionMatches, 4, regionCount) &&
+		regionCount == 1 && regionMatches[0] == regionC, "region reflects stepped position");
+	CHECK(extremeQuery.queryAabb({-maximum, maximum, 0.0f}, {-maximum, maximum, 0.0f},
+		regionMatches, 4, regionCount) && regionCount == 0, "extreme separated region does not overflow");
+	CHECK(extremeQuery.queryAabb({0.0f, maximum, 0.0f}, {0.0f, maximum, 0.0f},
+		regionMatches, 4, regionCount) && regionCount == 1 && regionMatches[0] == extremeQueryId,
+		"extreme region touching sphere detected");
+
 	SimulationWorld replayA(3, 0.125f, {0.0f, -2.0f, 0.0f});
 	SimulationWorld replayB(3, 0.125f, {0.0f, -2.0f, 0.0f});
 	const SphereBody replayFirst{{-1.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};

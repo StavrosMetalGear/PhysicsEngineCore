@@ -133,6 +133,33 @@ bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radi
 	return true;
 }
 
+bool SimulationWorld::queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const
+{
+	if (!finiteVector(minimum) || !finiteVector(maximum) || (resultCapacity != 0 && results == nullptr)) return false;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		if (minimum[axis] > maximum[axis]) return false;
+	}
+
+	std::size_t count = 0;
+	for (const Entry& entry : bodies_) {
+		double distanceSquared = 0.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double coordinate = entry.body.position[axis];
+			const double delta = coordinate < minimum[axis] ? static_cast<double>(minimum[axis]) - coordinate :
+				(coordinate > maximum[axis] ? coordinate - static_cast<double>(maximum[axis]) : 0.0);
+			distanceSquared += delta * delta;
+		}
+		const double radius = entry.body.radius;
+		if (distanceSquared <= radius * radius) {
+			if (count < resultCapacity) results[count] = entry.id;
+			++count;
+		}
+	}
+	totalMatches = count;
+	return true;
+}
+
 bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& velocity)
 {
 	if (!finiteVector(velocity)) return false;
