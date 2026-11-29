@@ -22,6 +22,7 @@ public:
 
 	BodyId addSphere(const SphereBody& body);
 	bool getSphere(BodyId id, SphereBody& body) const;
+	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
 	bool removeSphere(BodyId id);
 	bool step();
 	std::size_t bodyCount() const noexcept;
@@ -39,6 +40,7 @@ private:
 	std::array<float, 3> gravity_;
 	BodyId nextId_ = 1;
 	std::vector<Entry> bodies_;
+	std::vector<SphereBody> staged_;
 };
 
 }

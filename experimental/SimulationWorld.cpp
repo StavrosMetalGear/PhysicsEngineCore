@@ -21,6 +21,45 @@ bool validBody(const SphereBody& body)
 		std::isfinite(body.radius) && body.radius > 0.0f;
 }
 
+bool storeFloat(double value, float& result)
+{
+	const double limit = std::numeric_limits<float>::max();
+	if (!std::isfinite(value) || value < -limit || value > limit) return false;
+	result = static_cast<float>(value);
+	return true;
+}
+
+bool resolveContact(SphereBody& first, SphereBody& second)
+{
+	std::array<double, 3> normal{};
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		normal[axis] = static_cast<double>(second.position[axis]) - first.position[axis];
+		distanceSquared += normal[axis] * normal[axis];
+	}
+	const double radiusSum = static_cast<double>(first.radius) + second.radius;
+	if (distanceSquared > radiusSum * radiusSum) return true;
+	const double distance = std::sqrt(distanceSquared);
+	if (distance == 0.0) {
+		normal = {1.0, 0.0, 0.0};
+	} else {
+		for (double& component : normal) component /= distance;
+	}
+	const double correction = (radiusSum - distance) * 0.5;
+	double relativeSpeed = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		relativeSpeed += (static_cast<double>(second.velocity[axis]) - first.velocity[axis]) * normal[axis];
+	}
+	const double impulse = relativeSpeed < 0.0 ? -relativeSpeed * 0.5 : 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		if (!storeFloat(static_cast<double>(first.position[axis]) - correction * normal[axis], first.position[axis]) ||
+			!storeFloat(static_cast<double>(second.position[axis]) + correction * normal[axis], second.position[axis]) ||
+			!storeFloat(static_cast<double>(first.velocity[axis]) - impulse * normal[axis], first.velocity[axis]) ||
+			!storeFloat(static_cast<double>(second.velocity[axis]) + impulse * normal[axis], second.velocity[axis])) return false;
+	}
+	return true;
+}
+
 }
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity)
@@ -30,6 +69,7 @@ SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, s
 		throw std::invalid_argument("Invalid simulation timestep or gravity");
 	}
 	bodies_.reserve(capacity_);
+	staged_.reserve(capacity_);
 }
 
 BodyId SimulationWorld::addSphere(const SphereBody& body)
@@ -46,6 +86,18 @@ bool SimulationWorld::getSphere(BodyId id, SphereBody& body) const
 	for (const Entry& entry : bodies_) {
 		if (entry.id == id) {
 			body = entry.body;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& velocity)
+{
+	if (!finiteVector(velocity)) return false;
+	for (Entry& entry : bodies_) {
+		if (entry.id == id) {
+			entry.body.velocity = velocity;
 			return true;
 		}
 	}
@@ -80,13 +132,24 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 
 bool SimulationWorld::step()
 {
+	staged_.clear();
 	SphereBody next{};
 	for (const Entry& entry : bodies_) {
 		if (!advance(entry.body, next)) return false;
+		staged_.push_back(next);
 	}
-	for (Entry& entry : bodies_) {
-		advance(entry.body, next);
-		entry.body = next;
+	for (std::size_t first = 0; first < staged_.size(); ++first) {
+		for (std::size_t second = first + 1; second < staged_.size(); ++second) {
+			if (!resolveContact(staged_[first], staged_[second])) return false;
+		}
+	}
+	for (std::size_t index = 0; index < staged_.size(); ++index) {
+		SphereBody& body = staged_[index];
+		if (body.position[1] < body.radius) {
+			body.position[1] = body.radius;
+			if (body.velocity[1] < 0.0f) body.velocity[1] = 0.0f;
+		}
+		bodies_[index].body = body;
 	}
 	return true;
 }
