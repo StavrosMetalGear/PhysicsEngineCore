@@ -15,6 +15,7 @@ struct SphereBody {
 	std::array<float, 3> velocity;
 	float radius;
 	bool isStatic = false;
+	float mass = 1.0f;
 };
 
 struct SphereSnapshot {

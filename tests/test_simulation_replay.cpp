@@ -74,7 +74,7 @@ bool sameFrame(const Frame& first, const Frame& second)
 		const SphereSnapshot& a = first.bodies[index];
 		const SphereSnapshot& b = second.bodies[index];
 		if (a.id != b.id || a.body.position != b.body.position || a.body.velocity != b.body.velocity ||
-			a.body.radius != b.body.radius || a.body.isStatic != b.body.isStatic) return false;
+			a.body.radius != b.body.radius || a.body.isStatic != b.body.isStatic || a.body.mass != b.body.mass) return false;
 	}
 	return true;
 }

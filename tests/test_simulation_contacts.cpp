@@ -16,7 +16,8 @@ static bool near(float actual, double expected)
 
 static bool sameBody(const SphereBody& a, const SphereBody& b)
 {
-	return a.position == b.position && a.velocity == b.velocity && a.radius == b.radius && a.isStatic == b.isStatic;
+	return a.position == b.position && a.velocity == b.velocity && a.radius == b.radius && a.isStatic == b.isStatic &&
+		a.mass == b.mass;
 }
 
 int main()

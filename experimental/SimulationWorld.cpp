@@ -20,6 +20,7 @@ bool validBody(const SphereBody& body)
 {
 	return finiteVector(body.position) && finiteVector(body.velocity) &&
 		std::isfinite(body.radius) && body.radius > 0.0f &&
+		std::isfinite(body.mass) && body.mass > 0.0f &&
 		(!body.isStatic || (body.velocity[0] == 0.0f && body.velocity[1] == 0.0f && body.velocity[2] == 0.0f));
 }
 
@@ -48,8 +49,9 @@ bool resolveContact(SphereBody& first, SphereBody& second)
 	} else {
 		for (double& component : normal) component /= distance;
 	}
-	const double firstWeight = first.isStatic ? 0.0 : (second.isStatic ? 1.0 : 0.5);
-	const double secondWeight = second.isStatic ? 0.0 : (first.isStatic ? 1.0 : 0.5);
+	const double massSum = static_cast<double>(first.mass) + second.mass;
+	const double firstWeight = first.isStatic ? 0.0 : (second.isStatic ? 1.0 : second.mass / massSum);
+	const double secondWeight = second.isStatic ? 0.0 : (first.isStatic ? 1.0 : first.mass / massSum);
 	const double penetration = radiusSum - distance;
 	double relativeSpeed = 0.0;
 	for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -236,7 +238,8 @@ bool SimulationWorld::applySphereImpulse(BodyId id, const std::array<float, 3>& 
 			if (entry.body.isStatic) return false;
 			std::array<float, 3> velocity{};
 			for (std::size_t axis = 0; axis < 3; ++axis) {
-				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) + impulse[axis], velocity[axis])) return false;
+				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) +
+					static_cast<double>(impulse[axis]) / entry.body.mass, velocity[axis])) return false;
 			}
 			entry.body.velocity = velocity;
 			return true;
