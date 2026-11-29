@@ -14,6 +14,7 @@ struct SphereBody {
 	std::array<float, 3> position;
 	std::array<float, 3> velocity;
 	float radius;
+	bool isStatic = false;
 };
 
 class SimulationWorld {

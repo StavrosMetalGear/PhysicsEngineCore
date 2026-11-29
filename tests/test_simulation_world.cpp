@@ -222,6 +222,52 @@ int main()
 	CHECK(rising.step() && rising.getSphere(risingId, observed) && near(observed.position[1], 0.5f) &&
 		near(observed.velocity[1], 1.0f), "floor projection preserves upward velocity");
 
+	const SphereBody obstacle{{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f, true};
+	const SphereBody incoming{{-1.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
+	for (bool staticFirst : {false, true}) {
+		SimulationWorld obstacles(3, 0.125f, {0.0f, 0.0f, 0.0f});
+		const BodyId firstObstacle = obstacles.addSphere(staticFirst ? obstacle : incoming);
+		const BodyId secondObstacle = obstacles.addSphere(staticFirst ? incoming : obstacle);
+		const BodyId staticId = staticFirst ? firstObstacle : secondObstacle;
+		const BodyId dynamicId = staticFirst ? secondObstacle : firstObstacle;
+		CHECK(staticId != invalidBodyId && dynamicId != invalidBodyId && obstacles.step() &&
+			obstacles.getSphere(staticId, observed) && obstacles.getSphere(dynamicId, observedSecond), "static contact step");
+		CHECK(observed.position == obstacle.position && observed.velocity == obstacle.velocity && observed.isStatic &&
+			near(observedSecond.position[0], -1.0f) && near(observedSecond.velocity[0], 0.0f) && !observedSecond.isStatic,
+			"dynamic sphere is corrected against an unmoved static sphere in either order");
+		CHECK(!obstacles.setSphereVelocity(staticId, {1.0f, 0.0f, 0.0f}) &&
+			obstacles.getSphere(staticId, observed) && observed.velocity == obstacle.velocity,
+			"static velocity override rejected");
+		CHECK(obstacles.setSpherePosition(staticId, {4.0f, 2.0f, 0.0f}) && obstacles.step() &&
+			obstacles.getSphere(staticId, observed) && near(observed.position[0], 4.0f), "static teleport remains fixed");
+	}
+	SimulationWorld staticWorld(2, 0.125f, {0.0f, -10.0f, 0.0f});
+	SphereBody underground = obstacle;
+	underground.position[1] = -1.0f;
+	SphereBody invalidStatic = obstacle;
+	invalidStatic.velocity[0] = 1.0f;
+	CHECK(staticWorld.addSphere(invalidStatic) == invalidBodyId, "moving static input rejected");
+	const BodyId fixedA = staticWorld.addSphere(underground);
+	const BodyId fixedB = staticWorld.addSphere(underground);
+	CHECK(fixedA != invalidBodyId && fixedB != invalidBodyId && staticWorld.step() &&
+		staticWorld.getSphere(fixedA, observed) && staticWorld.getSphere(fixedB, observedSecond) &&
+		observed.position == underground.position && observedSecond.position == underground.position &&
+		observed.velocity == underground.velocity && observedSecond.velocity == underground.velocity,
+		"overlapping static bodies ignore gravity, floor, and each other");
+	BodyId staticMatches[2]{};
+	std::size_t staticMatchCount = 0;
+	CHECK(staticWorld.querySphere(underground.position, 0.0f, staticMatches, 2, staticMatchCount) &&
+		staticMatchCount == 2 && staticMatches[0] == fixedA && staticMatches[1] == fixedB,
+		"static spheres are included in queries");
+	SimulationWorld departing(2, 0.125f, {0.0f, 0.0f, 0.0f});
+	SphereBody away = incoming;
+	away.position[0] = -0.75f;
+	away.velocity[0] = -1.0f;
+	const BodyId awayId = departing.addSphere(away);
+	CHECK(departing.addSphere(obstacle) != invalidBodyId && departing.step() && departing.getSphere(awayId, observed) &&
+		near(observed.position[0], -1.0f) && near(observed.velocity[0], -1.0f),
+		"separating dynamic velocity is preserved against static sphere");
+
 	SimulationWorld contactOverflow(2, 0.1f, {0.0f, 0.0f, 0.0f});
 	const float maximum = std::numeric_limits<float>::max();
 	const SphereBody huge{{maximum, maximum, 0.0f}, {0.0f, 0.0f, 0.0f}, maximum};
@@ -231,6 +277,16 @@ int main()
 	CHECK(contactOverflow.getSphere(hugeA, observed) && contactOverflow.getSphere(hugeB, observedSecond) &&
 		observed.position == huge.position && observedSecond.position == huge.position &&
 		observed.velocity == huge.velocity && observedSecond.velocity == huge.velocity, "contact failure rolls back both bodies");
+	SimulationWorld staticOverflow(2, 0.1f, {0.0f, 0.0f, 0.0f});
+	SphereBody hugeStatic = huge;
+	hugeStatic.isStatic = true;
+	const BodyId hugeFixed = staticOverflow.addSphere(hugeStatic);
+	const BodyId hugeDynamic = staticOverflow.addSphere(huge);
+	CHECK(hugeFixed != invalidBodyId && hugeDynamic != invalidBodyId && !staticOverflow.step() &&
+		staticOverflow.getSphere(hugeFixed, observed) && staticOverflow.getSphere(hugeDynamic, observedSecond) &&
+		observed.position == hugeStatic.position && observed.velocity == hugeStatic.velocity && observed.isStatic &&
+		observedSecond.position == huge.position && observedSecond.velocity == huge.velocity && !observedSecond.isStatic,
+		"static contact overflow rolls back both bodies");
 
 	SimulationWorld queries(3, 0.125f, {0.0f, 0.0f, 0.0f});
 	const BodyId queryA = queries.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
@@ -300,7 +356,8 @@ int main()
 		for (const BodyId id : {replayFirstId, activeSecond}) {
 			CHECK(replayA.getSphere(id, observed) && replayB.getSphere(id, observedSecond) &&
 				observed.position == observedSecond.position && observed.velocity == observedSecond.velocity &&
-				observed.radius == observedSecond.radius, "matching replay state after each tick");
+				observed.radius == observedSecond.radius && observed.isStatic == observedSecond.isStatic,
+				"matching replay state after each tick");
 		}
 	}
 	std::cout << "Simulation world checks passed.\n";
