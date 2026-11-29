@@ -37,6 +37,7 @@ public:
 	bool removeSphere(BodyId id);
 	bool step();
 	std::size_t bodyCount() const noexcept;
+	std::uint64_t stepCount() const noexcept;
 
 private:
 	struct Entry {
@@ -51,6 +52,7 @@ private:
 	std::array<float, 3> gravity_;
 	unsigned int contactIterations_;
 	BodyId nextId_ = 1;
+	std::uint64_t stepCount_ = 0;
 	std::vector<Entry> bodies_;
 	std::vector<SphereBody> staged_;
 };

@@ -187,6 +187,7 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 
 bool SimulationWorld::step()
 {
+	if (stepCount_ == std::numeric_limits<std::uint64_t>::max()) return false;
 	staged_.clear();
 	SphereBody next{};
 	for (const Entry& entry : bodies_) {
@@ -209,12 +210,18 @@ bool SimulationWorld::step()
 	for (std::size_t index = 0; index < staged_.size(); ++index) {
 		bodies_[index].body = staged_[index];
 	}
+	++stepCount_;
 	return true;
 }
 
 std::size_t SimulationWorld::bodyCount() const noexcept
 {
 	return bodies_.size();
+}
+
+std::uint64_t SimulationWorld::stepCount() const noexcept
+{
+	return stepCount_;
 }
 
 }

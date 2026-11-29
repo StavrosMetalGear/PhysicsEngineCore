@@ -35,12 +35,13 @@ int main()
 	catch (const std::invalid_argument&) { rejected = true; }
 	CHECK(rejected, "excessive contact iterations rejected");
 	SimulationWorld maximumIterations(0, 0.1f, {0.0f, 0.0f, 0.0f}, 32);
-	CHECK(maximumIterations.step(), "maximum contact iterations accepted for empty world");
+	CHECK(maximumIterations.stepCount() == 0 && maximumIterations.step() && maximumIterations.stepCount() == 1,
+		"maximum contact iterations accepted and empty step counted");
 
 	SimulationWorld world(2, 0.1f, {0.0f, -10.0f, 0.0f});
 	const SphereBody initial{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
 	const BodyId first = world.addSphere(initial);
-	CHECK(first != invalidBodyId && world.bodyCount() == 1, "body added");
+	CHECK(first != invalidBodyId && world.bodyCount() == 1 && world.stepCount() == 0, "body added without advancing tick");
 	SphereBody invalid = initial;
 	invalid.radius = 0.0f;
 	CHECK(world.addSphere(invalid) == invalidBodyId && world.bodyCount() == 1, "invalid radius rejected");
@@ -55,6 +56,7 @@ int main()
 	SphereBody observed{};
 	CHECK(!world.getSphere(invalidBodyId, observed), "unknown identifier rejected");
 	CHECK(world.step() && world.getSphere(first, observed), "first step");
+	CHECK(world.stepCount() == 1, "successful step counted");
 	CHECK(near(observed.position[0], 0.1f) && near(observed.position[1], 1.9f) &&
 		near(observed.velocity[1], -1.0f), "semi-implicit Euler gravity");
 	for (int i = 0; i < 9; ++i) CHECK(world.step(), "falling step");
@@ -82,6 +84,7 @@ int main()
 	CHECK(world.getSphere(replacement, observed) && near(observed.position[1], 1.9f), "replacement advances");
 	CHECK(world.removeSphere(replacement) && world.bodyCount() == 1, "remove last body");
 	CHECK(world.removeSphere(second) && world.bodyCount() == 0 && world.step(), "remove final body and step empty world");
+	CHECK(world.stepCount() == 12, "lifecycle operations do not advance tick count");
 	const BodyId afterEmpty = world.addSphere(initial);
 	CHECK(afterEmpty > replacement && !world.getSphere(first, observed) && !world.getSphere(second, observed),
 		"identifiers remain stale after the world is emptied");
@@ -102,6 +105,7 @@ int main()
 	const BodyId neighborId = controlled.addSphere(secondInitial);
 	const std::array<float, 3> commandedVelocity{2.0f, 0.0f, 0.0f};
 	CHECK(controlled.setSphereVelocity(controlledId, commandedVelocity), "set live body velocity");
+	CHECK(controlled.stepCount() == 0, "velocity command does not advance tick count");
 	CHECK(controlled.getSphere(controlledId, observed) && observed.position == initial.position &&
 		observed.radius == initial.radius && observed.velocity == commandedVelocity, "velocity override preserves position and radius");
 	CHECK(controlled.getSphere(neighborId, observedSecond) && observedSecond.position == secondInitial.position &&
@@ -131,6 +135,7 @@ int main()
 	CHECK(teleported.setSpherePosition(movedId, destination) && teleported.getSphere(movedId, observed) &&
 		observed.position == destination && observed.velocity == initial.velocity && observed.radius == initial.radius,
 		"teleport immediately changes only position");
+	CHECK(teleported.stepCount() == 0, "teleport does not advance tick count");
 	CHECK(teleported.getSphere(stillId, observedSecond) && observedSecond.position == secondInitial.position &&
 		observedSecond.velocity == secondInitial.velocity && observedSecond.radius == secondInitial.radius,
 		"teleport preserves other bodies");
@@ -175,10 +180,17 @@ int main()
 	SimulationWorld overflow(2, 2.0f, {0.0f, 0.0f, 0.0f});
 	const BodyId safe = overflow.addSphere(initial);
 	const SphereBody extreme{{0.0f, 2.0f, 0.0f}, {std::numeric_limits<float>::max(), 0.0f, 0.0f}, 0.5f};
-	CHECK(overflow.addSphere(extreme) != invalidBodyId, "finite extreme input accepted");
+	const BodyId extremeId = overflow.addSphere(extreme);
+	CHECK(extremeId != invalidBodyId, "finite extreme input accepted");
 	CHECK(!overflow.step(), "overflow fails the step");
+	CHECK(overflow.stepCount() == 0 && !overflow.step() && overflow.stepCount() == 0,
+		"repeated failed steps do not advance tick count");
 	CHECK(overflow.getSphere(safe, observed) && observed.position == initial.position && observed.velocity == initial.velocity,
 		"failed step leaves earlier bodies unchanged");
+	CHECK(overflow.removeSphere(extremeId) && overflow.step() && overflow.stepCount() == 1,
+		"successful step after failure advances count once");
+	CHECK(overflow.addSphere(extreme) != invalidBodyId && !overflow.step() && overflow.stepCount() == 1,
+		"failed step preserves existing successful tick count");
 
 	SimulationWorld contact(2, 0.1f, {0.0f, 0.0f, 0.0f});
 	const SphereBody left{{-0.6f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
@@ -309,6 +321,7 @@ int main()
 	const BodyId hugeFixed = staticOverflow.addSphere(hugeStatic);
 	const BodyId hugeDynamic = staticOverflow.addSphere(huge);
 	CHECK(hugeFixed != invalidBodyId && hugeDynamic != invalidBodyId && !staticOverflow.step() &&
+		staticOverflow.stepCount() == 0 &&
 		staticOverflow.getSphere(hugeFixed, observed) && staticOverflow.getSphere(hugeDynamic, observedSecond) &&
 		observed.position == hugeStatic.position && observed.velocity == hugeStatic.velocity && observed.isStatic &&
 		observedSecond.position == huge.position && observedSecond.velocity == huge.velocity && !observedSecond.isStatic,
@@ -408,7 +421,9 @@ int main()
 				!replayA.setSphereVelocity(replaySecondId, {0.0f, 0.0f, 0.0f}) &&
 				!replayB.setSphereVelocity(replaySecondId, {0.0f, 0.0f, 0.0f}), "replay replacement and stale ID");
 		}
-		CHECK(replayA.step() && replayB.step() && replayA.bodyCount() == replayB.bodyCount(), "replay step");
+		CHECK(replayA.step() && replayB.step() && replayA.bodyCount() == replayB.bodyCount() &&
+			replayA.stepCount() == static_cast<std::uint64_t>(tick + 1) && replayB.stepCount() == replayA.stepCount(),
+			"replay step and tick counts");
 		const BodyId activeSecond = tick < 9 ? replaySecondId : replayReplacement;
 		for (const BodyId id : {replayFirstId, activeSecond}) {
 			CHECK(replayA.getSphere(id, observed) && replayB.getSphere(id, observedSecond) &&
