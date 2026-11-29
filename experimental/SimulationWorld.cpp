@@ -199,6 +199,22 @@ bool SimulationWorld::querySegment(const std::array<float, 3>& start, const std:
 	return true;
 }
 
+bool SimulationWorld::queryFloorSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+	FloorSegmentHit& hit) const
+{
+	if (!finiteVector(start) || !finiteVector(end)) return false;
+	FloorSegmentHit result{false, 0.0f};
+	if (start[1] <= 0.0f) {
+		result.hit = true;
+	} else if (end[1] <= 0.0f) {
+		result.hit = true;
+		result.fraction = static_cast<float>(static_cast<double>(start[1]) /
+			(static_cast<double>(start[1]) - end[1]));
+	}
+	hit = result;
+	return true;
+}
+
 bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& velocity)
 {
 	if (!finiteVector(velocity)) return false;

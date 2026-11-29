@@ -27,6 +27,11 @@ struct SphereSegmentHit {
 	float fraction;
 };
 
+struct FloorSegmentHit {
+	bool hit;
+	float fraction;
+};
+
 struct WorldConfiguration {
 	std::size_t capacity;
 	float fixedStepSeconds;
@@ -52,6 +57,8 @@ public:
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		SphereSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
+	bool queryFloorSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+		FloorSegmentHit& hit) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
 	bool applySphereImpulse(BodyId id, const std::array<float, 3>& impulse);
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
