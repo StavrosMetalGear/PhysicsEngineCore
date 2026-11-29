@@ -378,6 +378,10 @@ add_executable(test_simulation_world tests/test_simulation_world.cpp)
 target_link_libraries(test_simulation_world PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_world COMMAND test_simulation_world)
 
+add_executable(test_simulation_replay tests/test_simulation_replay.cpp)
+target_link_libraries(test_simulation_replay PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_replay COMMAND test_simulation_replay)
+
 add_executable(simulation_world_example examples/simulation_world.cpp)
 target_link_libraries(simulation_world_example PRIVATE phase17_simulation_world)
 add_test(NAME simulation_world_example COMMAND simulation_world_example)
@@ -385,6 +389,15 @@ add_test(NAME simulation_world_example COMMAND simulation_world_example)
 add_executable(simulation_scene_example examples/simulation_scene.cpp)
 target_link_libraries(simulation_scene_example PRIVATE phase17_simulation_world)
 add_test(NAME simulation_scene_example COMMAND simulation_scene_example)
+
+add_executable(simulation_console_demo examples/simulation_console_demo.cpp)
+target_link_libraries(simulation_console_demo PRIVATE phase17_simulation_world)
+add_test(NAME simulation_console_demo COMMAND simulation_console_demo)
+
+if(WIN32)
+    add_executable(simulation_window_demo WIN32 examples/simulation_window_demo.cpp)
+    target_link_libraries(simulation_window_demo PRIVATE phase17_simulation_world user32 gdi32)
+endif()
 
 add_executable(test_engine_integration tests/test_engine_integration.cpp)
 target_link_libraries(test_engine_integration PRIVATE PhysicsEngine)
