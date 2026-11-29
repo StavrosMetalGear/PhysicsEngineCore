@@ -33,6 +33,14 @@ struct FloorSegmentHit {
 	float fraction;
 };
 
+enum class SegmentHitKind { None, Sphere, Floor };
+
+struct SceneSegmentHit {
+	SegmentHitKind kind;
+	BodyId id;
+	float fraction;
+};
+
 struct WorldConfiguration {
 	std::size_t capacity;
 	float fixedStepSeconds;
@@ -55,15 +63,20 @@ public:
 	bool getSphere(BodyId id, SphereBody& body) const;
 	bool copySpheres(SphereSnapshot* results, std::size_t resultCapacity, std::size_t& totalBodies) const;
 	bool querySphere(const std::array<float, 3>& center, float radius,
-		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
+		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
+		BodyId ignoredBody = invalidBodyId) const;
 	bool queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
-		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
+		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
+		BodyId ignoredBody = invalidBodyId) const;
 	bool querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		SphereSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
 	bool queryFloorSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		FloorSegmentHit& hit) const;
+	bool querySceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+		SceneSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
 	bool applySphereImpulse(BodyId id, const std::array<float, 3>& impulse);
+	bool applySphereForceForStep(BodyId id, const std::array<float, 3>& force);
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
 	bool removeSphere(BodyId id);
 	bool step();

@@ -39,6 +39,9 @@ int main()
 	if (!world.queryFloorSegment(playerState.position,
 		{playerState.position[0], -playerState.position[1], playerState.position[2]}, ground) ||
 		!ground.hit || !near(ground.fraction, 0.5)) return 1;
+	SceneSegmentHit closest{};
+	if (!world.querySceneSegment(playerState.position, obstacleState.position, closest, player) ||
+		closest.kind != SegmentHitKind::Sphere || closest.id != obstacleId || !near(closest.fraction, 0.5)) return 1;
 
 	std::cout << "3D contact: player position (" << playerState.position[0] << ", " << playerState.position[1]
 		<< ", " << playerState.position[2] << "), velocity (" << playerState.velocity[0] << ", "

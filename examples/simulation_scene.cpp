@@ -21,6 +21,8 @@ int main()
 	std::size_t count = 0;
 	if (!world.querySphere(state.position, 0.5f, nearby, 2, count) || count != 2 ||
 		nearby[0] != player || nearby[1] != obstacle) return 1;
+	if (!world.querySphere(state.position, 0.5f, nearby, 2, count, player) || count != 1 ||
+		nearby[0] != obstacle) return 1;
 
 	SphereSegmentHit sight{};
 	if (!world.querySegment(state.position, {3.0f, 0.5f, 0.0f}, sight, player) ||

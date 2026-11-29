@@ -117,7 +117,7 @@ bool SimulationWorld::copySpheres(SphereSnapshot* results, std::size_t resultCap
 }
 
 bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radius,
-	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches, BodyId ignoredBody) const
 {
 	if (!finiteVector(center) || !std::isfinite(radius) || radius < 0.0f ||
 		(resultCapacity != 0 && results == nullptr)) return false;
@@ -125,6 +125,7 @@ bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radi
 	std::size_t count = 0;
 	const Sphere query{center, radius};
 	for (const Entry& entry : bodies_) {
+		if (entry.id == ignoredBody) continue;
 		const Sphere sphere{entry.body.position, entry.body.radius};
 		if (query.intersects(sphere)) {
 			if (count < resultCapacity) results[count] = entry.id;
@@ -136,7 +137,7 @@ bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radi
 }
 
 bool SimulationWorld::queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
-	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches, BodyId ignoredBody) const
 {
 	if (!finiteVector(minimum) || !finiteVector(maximum) || (resultCapacity != 0 && results == nullptr)) return false;
 	for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -146,6 +147,7 @@ bool SimulationWorld::queryAabb(const std::array<float, 3>& minimum, const std::
 	std::size_t count = 0;
 	const AABB box{minimum, maximum};
 	for (const Entry& entry : bodies_) {
+		if (entry.id == ignoredBody) continue;
 		const Sphere sphere{entry.body.position, entry.body.radius};
 		if (intersects_aabb_sphere(box, sphere)) {
 			if (count < resultCapacity) results[count] = entry.id;
@@ -220,6 +222,22 @@ bool SimulationWorld::queryFloorSegment(const std::array<float, 3>& start, const
 	return true;
 }
 
+bool SimulationWorld::querySceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+	SceneSegmentHit& hit, BodyId ignoredBody) const
+{
+	SphereSegmentHit sphere{};
+	FloorSegmentHit floor{};
+	if (!querySegment(start, end, sphere, ignoredBody) || !queryFloorSegment(start, end, floor)) return false;
+	if (floor.hit && (sphere.id == invalidBodyId || floor.fraction <= sphere.fraction)) {
+		hit = {SegmentHitKind::Floor, invalidBodyId, floor.fraction};
+	} else if (sphere.id != invalidBodyId) {
+		hit = {SegmentHitKind::Sphere, sphere.id, sphere.fraction};
+	} else {
+		hit = {SegmentHitKind::None, invalidBodyId, 0.0f};
+	}
+	return true;
+}
+
 bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& velocity)
 {
 	if (!finiteVector(velocity)) return false;
@@ -243,6 +261,24 @@ bool SimulationWorld::applySphereImpulse(BodyId id, const std::array<float, 3>& 
 			for (std::size_t axis = 0; axis < 3; ++axis) {
 				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) +
 					static_cast<double>(impulse[axis]) / entry.body.mass, velocity[axis])) return false;
+			}
+			entry.body.velocity = velocity;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SimulationWorld::applySphereForceForStep(BodyId id, const std::array<float, 3>& force)
+{
+	if (!finiteVector(force)) return false;
+	for (Entry& entry : bodies_) {
+		if (entry.id == id) {
+			if (entry.body.isStatic) return false;
+			std::array<float, 3> velocity{};
+			for (std::size_t axis = 0; axis < 3; ++axis) {
+				const double delta = static_cast<double>(force[axis]) * fixedStepSeconds_ / entry.body.mass;
+				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) + delta, velocity[axis])) return false;
 			}
 			entry.body.velocity = velocity;
 			return true;
