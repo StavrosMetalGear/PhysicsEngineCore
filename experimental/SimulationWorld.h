@@ -38,12 +38,13 @@ struct WorldConfiguration {
 	float fixedStepSeconds;
 	std::array<float, 3> gravity;
 	unsigned int contactIterations;
+	float restitution;
 };
 
 class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
-		unsigned int contactIterations = 1);
+		unsigned int contactIterations = 1, float restitution = 0.0f);
 	SimulationWorld(const SimulationWorld&) = delete;
 	SimulationWorld& operator=(const SimulationWorld&) = delete;
 	SimulationWorld(SimulationWorld&&) = delete;
@@ -81,6 +82,7 @@ private:
 	float fixedStepSeconds_;
 	std::array<float, 3> gravity_;
 	unsigned int contactIterations_;
+	float restitution_;
 	BodyId nextId_ = 1;
 	std::uint64_t stepCount_ = 0;
 	std::vector<Entry> bodies_;

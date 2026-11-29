@@ -387,6 +387,10 @@ add_executable(test_simulation_mass tests/test_simulation_mass.cpp)
 target_link_libraries(test_simulation_mass PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_mass COMMAND test_simulation_mass)
 
+add_executable(test_simulation_restitution tests/test_simulation_restitution.cpp)
+target_link_libraries(test_simulation_restitution PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_restitution COMMAND test_simulation_restitution)
+
 add_executable(test_simulation_segment tests/test_simulation_segment.cpp)
 target_link_libraries(test_simulation_segment PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_segment COMMAND test_simulation_segment)
