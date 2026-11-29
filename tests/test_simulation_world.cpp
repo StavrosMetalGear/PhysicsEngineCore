@@ -26,6 +26,16 @@ int main()
 	try { SimulationWorld invalid(1, 0.1f, {0.0f, std::numeric_limits<float>::infinity(), 0.0f}); }
 	catch (const std::invalid_argument&) { rejected = true; }
 	CHECK(rejected, "non-finite gravity rejected");
+	rejected = false;
+	try { SimulationWorld invalid(1, 0.1f, {0.0f, 0.0f, 0.0f}, 0); }
+	catch (const std::invalid_argument&) { rejected = true; }
+	CHECK(rejected, "zero contact iterations rejected");
+	rejected = false;
+	try { SimulationWorld invalid(1, 0.1f, {0.0f, 0.0f, 0.0f}, 33); }
+	catch (const std::invalid_argument&) { rejected = true; }
+	CHECK(rejected, "excessive contact iterations rejected");
+	SimulationWorld maximumIterations(0, 0.1f, {0.0f, 0.0f, 0.0f}, 32);
+	CHECK(maximumIterations.step(), "maximum contact iterations accepted for empty world");
 
 	SimulationWorld world(2, 0.1f, {0.0f, -10.0f, 0.0f});
 	const SphereBody initial{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
@@ -207,6 +217,22 @@ int main()
 	CHECK(stacked.addSphere(top) != invalidBodyId && stacked.step() && stacked.getSphere(bottomId, observed) &&
 		near(observed.position[1], 0.5f) && near(observed.velocity[1], 0.0f), "floor reapplied after contact");
 
+	SimulationWorld singlePass(2, 0.125f, {0.0f, 0.0f, 0.0f});
+	SimulationWorld explicitPass(2, 0.125f, {0.0f, 0.0f, 0.0f}, 1);
+	SimulationWorld multiplePasses(2, 0.125f, {0.0f, 0.0f, 0.0f}, 8);
+	const SphereBody restingTop{{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f};
+	const BodyId singleBottom = singlePass.addSphere(bottom);
+	const BodyId singleTop = singlePass.addSphere(restingTop);
+	CHECK(explicitPass.addSphere(bottom) == singleBottom && explicitPass.addSphere(restingTop) == singleTop &&
+		multiplePasses.addSphere(bottom) == singleBottom && multiplePasses.addSphere(restingTop) == singleTop &&
+		singlePass.step() && explicitPass.step() && multiplePasses.step(), "contact iteration worlds step");
+	CHECK(singlePass.getSphere(singleTop, observed) && explicitPass.getSphere(singleTop, observedSecond) &&
+		observed.position == observedSecond.position && observed.velocity == observedSecond.velocity &&
+		near(observed.position[1], 1.25f), "default equals explicit single contact pass");
+	CHECK(multiplePasses.getSphere(singleTop, observedSecond) && observedSecond.position[1] > observed.position[1] &&
+		near(observedSecond.position[1], 1.498046875f) && multiplePasses.getSphere(singleBottom, observed) &&
+		near(observed.position[1], 0.5f), "repeated contacts reduce this stack's penetration while respecting floor");
+
 	SimulationWorld touchingFloor(2, 0.125f, {0.0f, 0.0f, 0.0f});
 	const SphereBody touchingTop{{0.0f, 1.625f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f};
 	const BodyId floorId = touchingFloor.addSphere(bottom);
@@ -277,7 +303,7 @@ int main()
 	CHECK(contactOverflow.getSphere(hugeA, observed) && contactOverflow.getSphere(hugeB, observedSecond) &&
 		observed.position == huge.position && observedSecond.position == huge.position &&
 		observed.velocity == huge.velocity && observedSecond.velocity == huge.velocity, "contact failure rolls back both bodies");
-	SimulationWorld staticOverflow(2, 0.1f, {0.0f, 0.0f, 0.0f});
+	SimulationWorld staticOverflow(2, 0.1f, {0.0f, 0.0f, 0.0f}, 8);
 	SphereBody hugeStatic = huge;
 	hugeStatic.isStatic = true;
 	const BodyId hugeFixed = staticOverflow.addSphere(hugeStatic);

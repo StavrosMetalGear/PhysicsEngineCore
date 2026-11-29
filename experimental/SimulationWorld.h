@@ -19,7 +19,8 @@ struct SphereBody {
 
 class SimulationWorld {
 public:
-	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity);
+	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
+		unsigned int contactIterations = 1);
 
 	BodyId addSphere(const SphereBody& body);
 	bool getSphere(BodyId id, SphereBody& body) const;
@@ -42,6 +43,7 @@ private:
 	std::size_t capacity_;
 	float fixedStepSeconds_;
 	std::array<float, 3> gravity_;
+	unsigned int contactIterations_;
 	BodyId nextId_ = 1;
 	std::vector<Entry> bodies_;
 	std::vector<SphereBody> staged_;

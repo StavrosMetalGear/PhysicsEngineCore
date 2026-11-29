@@ -66,11 +66,13 @@ bool resolveContact(SphereBody& first, SphereBody& second)
 
 }
 
-SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity)
-	: capacity_(capacity), fixedStepSeconds_(fixedStepSeconds), gravity_(gravity)
+SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
+	unsigned int contactIterations)
+	: capacity_(capacity), fixedStepSeconds_(fixedStepSeconds), gravity_(gravity), contactIterations_(contactIterations)
 {
-	if (!std::isfinite(fixedStepSeconds_) || fixedStepSeconds_ <= 0.0f || !finiteVector(gravity_)) {
-		throw std::invalid_argument("Invalid simulation timestep or gravity");
+	if (!std::isfinite(fixedStepSeconds_) || fixedStepSeconds_ <= 0.0f || !finiteVector(gravity_) ||
+		contactIterations_ == 0 || contactIterations_ > 32) {
+		throw std::invalid_argument("Invalid simulation timestep, gravity, or contact iteration count");
 	}
 	bodies_.reserve(capacity_);
 	staged_.reserve(capacity_);
@@ -179,18 +181,21 @@ bool SimulationWorld::step()
 		if (!advance(entry.body, next)) return false;
 		staged_.push_back(next);
 	}
-	for (std::size_t first = 0; first < staged_.size(); ++first) {
-		for (std::size_t second = first + 1; second < staged_.size(); ++second) {
-			if (!resolveContact(staged_[first], staged_[second])) return false;
+	for (unsigned int iteration = 0; iteration < contactIterations_; ++iteration) {
+		for (std::size_t first = 0; first < staged_.size(); ++first) {
+			for (std::size_t second = first + 1; second < staged_.size(); ++second) {
+				if (!resolveContact(staged_[first], staged_[second])) return false;
+			}
+		}
+		for (SphereBody& body : staged_) {
+			if (!body.isStatic && body.position[1] <= body.radius) {
+				body.position[1] = body.radius;
+				if (body.velocity[1] < 0.0f) body.velocity[1] = 0.0f;
+			}
 		}
 	}
 	for (std::size_t index = 0; index < staged_.size(); ++index) {
-		SphereBody& body = staged_[index];
-		if (!body.isStatic && body.position[1] <= body.radius) {
-			body.position[1] = body.radius;
-			if (body.velocity[1] < 0.0f) body.velocity[1] = 0.0f;
-		}
-		bodies_[index].body = body;
+		bodies_[index].body = staged_[index];
 	}
 	return true;
 }
