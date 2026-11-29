@@ -92,12 +92,47 @@ bool SimulationWorld::getSphere(BodyId id, SphereBody& body) const
 	return false;
 }
 
+bool SimulationWorld::querySphere(const std::array<float, 3>& center, float radius,
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches) const
+{
+	if (!finiteVector(center) || !std::isfinite(radius) || radius < 0.0f ||
+		(resultCapacity != 0 && results == nullptr)) return false;
+
+	std::size_t count = 0;
+	for (const Entry& entry : bodies_) {
+		double distanceSquared = 0.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double difference = static_cast<double>(entry.body.position[axis]) - center[axis];
+			distanceSquared += difference * difference;
+		}
+		const double radiusSum = static_cast<double>(radius) + entry.body.radius;
+		if (distanceSquared <= radiusSum * radiusSum) {
+			if (count < resultCapacity) results[count] = entry.id;
+			++count;
+		}
+	}
+	totalMatches = count;
+	return true;
+}
+
 bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& velocity)
 {
 	if (!finiteVector(velocity)) return false;
 	for (Entry& entry : bodies_) {
 		if (entry.id == id) {
 			entry.body.velocity = velocity;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SimulationWorld::setSpherePosition(BodyId id, const std::array<float, 3>& position)
+{
+	if (!finiteVector(position)) return false;
+	for (Entry& entry : bodies_) {
+		if (entry.id == id) {
+			entry.body.position = position;
 			return true;
 		}
 	}
@@ -123,7 +158,7 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 		next.position[axis] += next.velocity[axis] * fixedStepSeconds_;
 	}
 	if (!finiteVector(next.position) || !finiteVector(next.velocity)) return false;
-	if (next.position[1] < next.radius) {
+	if (next.position[1] <= next.radius) {
 		next.position[1] = next.radius;
 		if (next.velocity[1] < 0.0f) next.velocity[1] = 0.0f;
 	}
@@ -145,7 +180,7 @@ bool SimulationWorld::step()
 	}
 	for (std::size_t index = 0; index < staged_.size(); ++index) {
 		SphereBody& body = staged_[index];
-		if (body.position[1] < body.radius) {
+		if (body.position[1] <= body.radius) {
 			body.position[1] = body.radius;
 			if (body.velocity[1] < 0.0f) body.velocity[1] = 0.0f;
 		}

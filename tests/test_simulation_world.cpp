@@ -1,6 +1,7 @@
 #include "experimental/SimulationWorld.h"
 
 #include <cmath>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -113,6 +114,45 @@ int main()
 		controlled.getSphere(controlledReplacement, observed) && observed.velocity == initial.velocity,
 		"stale velocity target cannot modify replacement");
 
+	SimulationWorld teleported(2, 0.1f, {0.0f, 0.0f, 0.0f});
+	const BodyId movedId = teleported.addSphere(initial);
+	const BodyId stillId = teleported.addSphere(secondInitial);
+	const std::array<float, 3> destination{4.0f, 3.0f, 1.0f};
+	CHECK(teleported.setSpherePosition(movedId, destination) && teleported.getSphere(movedId, observed) &&
+		observed.position == destination && observed.velocity == initial.velocity && observed.radius == initial.radius,
+		"teleport immediately changes only position");
+	CHECK(teleported.getSphere(stillId, observedSecond) && observedSecond.position == secondInitial.position &&
+		observedSecond.velocity == secondInitial.velocity && observedSecond.radius == secondInitial.radius,
+		"teleport preserves other bodies");
+	CHECK(!teleported.setSpherePosition(invalidBodyId, destination) && !teleported.setSpherePosition(stillId + 1, destination) &&
+		!teleported.setSpherePosition(movedId, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}) &&
+		!teleported.setSpherePosition(movedId, {0.0f, 0.0f, std::numeric_limits<float>::infinity()}),
+		"invalid teleport targets and positions rejected");
+	CHECK(teleported.getSphere(movedId, observed) && observed.position == destination && observed.velocity == initial.velocity &&
+		observed.radius == initial.radius, "failed teleport leaves body unchanged");
+	CHECK(teleported.step() && teleported.getSphere(movedId, observed) && near(observed.position[0], 4.1f),
+		"teleported body integrates from new position");
+	CHECK(teleported.removeSphere(movedId), "remove teleported body");
+	const BodyId teleportReplacement = teleported.addSphere(initial);
+	CHECK(teleportReplacement != invalidBodyId && !teleported.setSpherePosition(movedId, destination) &&
+		teleported.getSphere(teleportReplacement, observed) && observed.position == initial.position,
+		"stale teleport target cannot modify replacement");
+	CHECK(teleported.setSpherePosition(teleportReplacement, {0.0f, -1.0f, 0.0f}) &&
+		teleported.getSphere(teleportReplacement, observed) && near(observed.position[1], -1.0f) &&
+		teleported.step() && teleported.getSphere(teleportReplacement, observed) && near(observed.position[1], initial.radius),
+		"floor resolves a below-floor teleport on the next step");
+
+	SimulationWorld teleportContact(2, 0.1f, {0.0f, 0.0f, 0.0f});
+	const SphereBody resting{{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f};
+	const BodyId teleportA = teleportContact.addSphere(resting);
+	SphereBody distant = resting;
+	distant.position[0] = 4.0f;
+	const BodyId teleportB = teleportContact.addSphere(distant);
+	CHECK(teleportContact.setSpherePosition(teleportB, resting.position) && teleportContact.step() &&
+		teleportContact.getSphere(teleportA, observed) && teleportContact.getSphere(teleportB, observedSecond) &&
+		near(observed.position[0], -0.5f) && near(observedSecond.position[0], 0.5f),
+		"overlapping teleport receives discrete contact correction");
+
 	SimulationWorld commandedContact(2, 0.1f, {0.0f, 0.0f, 0.0f});
 	const BodyId commandedLeft = commandedContact.addSphere({{-0.6f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
 	const BodyId commandedRight = commandedContact.addSphere({{0.6f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
@@ -167,6 +207,21 @@ int main()
 	CHECK(stacked.addSphere(top) != invalidBodyId && stacked.step() && stacked.getSphere(bottomId, observed) &&
 		near(observed.position[1], 0.5f) && near(observed.velocity[1], 0.0f), "floor reapplied after contact");
 
+	SimulationWorld touchingFloor(2, 0.125f, {0.0f, 0.0f, 0.0f});
+	const SphereBody touchingTop{{0.0f, 1.625f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f};
+	const BodyId floorId = touchingFloor.addSphere(bottom);
+	const BodyId fallingId = touchingFloor.addSphere(touchingTop);
+	CHECK(touchingFloor.step() && touchingFloor.getSphere(floorId, observed) &&
+		touchingFloor.getSphere(fallingId, observedSecond) && near(observed.position[1], 0.5f) &&
+		near(observed.velocity[1], 0.0f) && near(observedSecond.velocity[1], -0.5f),
+		"floor stops downward velocity introduced at exact contact");
+
+	SimulationWorld rising(1, 0.125f, {0.0f, 0.0f, 0.0f});
+	const SphereBody belowFloor{{0.0f, 0.25f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.5f};
+	const BodyId risingId = rising.addSphere(belowFloor);
+	CHECK(rising.step() && rising.getSphere(risingId, observed) && near(observed.position[1], 0.5f) &&
+		near(observed.velocity[1], 1.0f), "floor projection preserves upward velocity");
+
 	SimulationWorld contactOverflow(2, 0.1f, {0.0f, 0.0f, 0.0f});
 	const float maximum = std::numeric_limits<float>::max();
 	const SphereBody huge{{maximum, maximum, 0.0f}, {0.0f, 0.0f, 0.0f}, maximum};
@@ -176,6 +231,78 @@ int main()
 	CHECK(contactOverflow.getSphere(hugeA, observed) && contactOverflow.getSphere(hugeB, observedSecond) &&
 		observed.position == huge.position && observedSecond.position == huge.position &&
 		observed.velocity == huge.velocity && observedSecond.velocity == huge.velocity, "contact failure rolls back both bodies");
+
+	SimulationWorld queries(3, 0.125f, {0.0f, 0.0f, 0.0f});
+	const BodyId queryA = queries.addSphere({{0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	const BodyId queryB = queries.addSphere({{1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	const BodyId queryC = queries.addSphere({{4.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
+	CHECK(queryA != invalidBodyId && queryB != invalidBodyId && queryC != invalidBodyId, "query bodies added");
+	BodyId matches[3] = {99, 99, 99};
+	std::size_t matchCount = 99;
+	CHECK(queries.querySphere({0.0f, 2.0f, 0.0f}, 0.5f, matches, 3, matchCount) &&
+		matchCount == 2 && matches[0] == queryA && matches[1] == queryB && matches[2] == 99,
+		"query includes touching bodies in insertion order");
+	matches[0] = 99;
+	CHECK(queries.querySphere({0.0f, 2.0f, 0.0f}, 0.5f, matches, 1, matchCount) &&
+		matchCount == 2 && matches[0] == queryA && matches[1] == queryB, "query reports truncation without overwriting buffer");
+	CHECK(queries.querySphere({1.5f, 2.0f, 0.0f}, 0.0f, nullptr, 0, matchCount) && matchCount == 1,
+		"count-only point query includes sphere boundary");
+	CHECK(queries.querySphere({10.0f, 2.0f, 0.0f}, 0.0f, nullptr, 0, matchCount) && matchCount == 0,
+		"query with no matches");
+	matchCount = 99;
+	matches[0] = 99;
+	CHECK(!queries.querySphere({0.0f, 2.0f, 0.0f}, -1.0f, matches, 3, matchCount) &&
+		!queries.querySphere({std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 1.0f, matches, 3, matchCount) &&
+		!queries.querySphere({0.0f, 0.0f, 0.0f}, std::numeric_limits<float>::infinity(), matches, 3, matchCount) &&
+		!queries.querySphere({0.0f, 0.0f, 0.0f}, 1.0f, nullptr, 1, matchCount) &&
+		matchCount == 99 && matches[0] == 99, "invalid queries leave outputs unchanged");
+	CHECK(queries.removeSphere(queryA) && queries.setSpherePosition(queryC, {0.0f, 2.0f, 0.0f}) &&
+		queries.querySphere({0.0f, 2.0f, 0.0f}, 0.5f, matches, 3, matchCount) &&
+		matchCount == 2 && matches[0] == queryB && matches[1] == queryC,
+		"query reflects removals and immediate teleports");
+	CHECK(queries.setSphereVelocity(queryC, {16.0f, 0.0f, 0.0f}) && queries.step() &&
+		queries.querySphere({2.0f, 2.0f, 0.0f}, 0.0f, matches, 3, matchCount) &&
+		matchCount == 1 && matches[0] == queryC, "query reflects stepped positions");
+	SimulationWorld extremeQuery(1, 0.125f, {0.0f, 0.0f, 0.0f});
+	const BodyId extremeQueryId = extremeQuery.addSphere({{maximum, maximum, 0.0f}, {0.0f, 0.0f, 0.0f}, maximum});
+	CHECK(extremeQueryId != invalidBodyId && extremeQuery.querySphere({-maximum, maximum, 0.0f}, maximum,
+		matches, 3, matchCount) && matchCount == 1 && matches[0] == extremeQueryId,
+		"query handles finite extreme touching values");
+
+	SimulationWorld replayA(3, 0.125f, {0.0f, -2.0f, 0.0f});
+	SimulationWorld replayB(3, 0.125f, {0.0f, -2.0f, 0.0f});
+	const SphereBody replayFirst{{-1.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
+	const SphereBody replaySecond{{1.0f, 2.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 0.5f};
+	const BodyId replayFirstId = replayA.addSphere(replayFirst);
+	const BodyId replaySecondId = replayA.addSphere(replaySecond);
+	CHECK(replayFirstId != invalidBodyId && replaySecondId != invalidBodyId &&
+		replayB.addSphere(replayFirst) == replayFirstId && replayB.addSphere(replaySecond) == replaySecondId,
+		"replay creates matching identifiers");
+	BodyId replayReplacement = invalidBodyId;
+	for (int tick = 0; tick < 16; ++tick) {
+		if (tick == 3) {
+			CHECK(replayA.setSphereVelocity(replayFirstId, {2.0f, 0.0f, 0.0f}) &&
+				replayB.setSphereVelocity(replayFirstId, {2.0f, 0.0f, 0.0f}), "replay velocity command");
+		}
+		if (tick == 6) {
+			CHECK(replayA.setSpherePosition(replaySecondId, {0.0f, 1.0f, 0.0f}) &&
+				replayB.setSpherePosition(replaySecondId, {0.0f, 1.0f, 0.0f}), "replay teleport command");
+		}
+		if (tick == 9) {
+			CHECK(replayA.removeSphere(replaySecondId) && replayB.removeSphere(replaySecondId), "replay removal");
+			replayReplacement = replayA.addSphere(replaySecond);
+			CHECK(replayReplacement != invalidBodyId && replayB.addSphere(replaySecond) == replayReplacement &&
+				!replayA.setSphereVelocity(replaySecondId, {0.0f, 0.0f, 0.0f}) &&
+				!replayB.setSphereVelocity(replaySecondId, {0.0f, 0.0f, 0.0f}), "replay replacement and stale ID");
+		}
+		CHECK(replayA.step() && replayB.step() && replayA.bodyCount() == replayB.bodyCount(), "replay step");
+		const BodyId activeSecond = tick < 9 ? replaySecondId : replayReplacement;
+		for (const BodyId id : {replayFirstId, activeSecond}) {
+			CHECK(replayA.getSphere(id, observed) && replayB.getSphere(id, observedSecond) &&
+				observed.position == observedSecond.position && observed.velocity == observedSecond.velocity &&
+				observed.radius == observedSecond.radius, "matching replay state after each tick");
+		}
+	}
 	std::cout << "Simulation world checks passed.\n";
 	return 0;
 }
