@@ -258,6 +258,11 @@ bool SimulationWorld::step()
 	return true;
 }
 
+WorldConfiguration SimulationWorld::configuration() const noexcept
+{
+	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_};
+}
+
 std::size_t SimulationWorld::bodyCount() const noexcept
 {
 	return bodies_.size();

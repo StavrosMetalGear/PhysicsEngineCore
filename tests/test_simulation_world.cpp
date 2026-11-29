@@ -37,8 +37,21 @@ int main()
 	SimulationWorld maximumIterations(0, 0.1f, {0.0f, 0.0f, 0.0f}, 32);
 	CHECK(maximumIterations.stepCount() == 0 && maximumIterations.step() && maximumIterations.stepCount() == 1,
 		"maximum contact iterations accepted and empty step counted");
+	const WorldConfiguration maxConfig = maximumIterations.configuration();
+	CHECK(maxConfig.capacity == 0 && maxConfig.fixedStepSeconds == 0.1f && maxConfig.contactIterations == 32 &&
+		maxConfig.gravity == (std::array<float, 3>{0.0f, 0.0f, 0.0f}), "empty world configuration");
 
 	SimulationWorld world(2, 0.1f, {0.0f, -10.0f, 0.0f});
+	WorldConfiguration configCopy = world.configuration();
+	CHECK(configCopy.capacity == 2 && configCopy.fixedStepSeconds == 0.1f && configCopy.contactIterations == 1 &&
+		configCopy.gravity == (std::array<float, 3>{0.0f, -10.0f, 0.0f}), "default world configuration");
+	configCopy.capacity = 99;
+	configCopy.fixedStepSeconds = 1.0f;
+	configCopy.gravity[1] = 0.0f;
+	configCopy.contactIterations = 32;
+	CHECK(world.configuration().capacity == 2 && world.configuration().fixedStepSeconds == 0.1f &&
+		world.configuration().gravity[1] == -10.0f && world.configuration().contactIterations == 1,
+		"configuration is a detached copy");
 	const SphereBody initial{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
 	const BodyId first = world.addSphere(initial);
 	CHECK(first != invalidBodyId && world.bodyCount() == 1 && world.stepCount() == 0, "body added without advancing tick");
@@ -57,6 +70,9 @@ int main()
 	CHECK(!world.getSphere(invalidBodyId, observed), "unknown identifier rejected");
 	CHECK(world.step() && world.getSphere(first, observed), "first step");
 	CHECK(world.stepCount() == 1, "successful step counted");
+	CHECK(world.configuration().capacity == 2 && world.configuration().fixedStepSeconds == 0.1f &&
+		world.configuration().gravity[1] == -10.0f && world.configuration().contactIterations == 1,
+		"configuration remains stable after stepping and adding bodies");
 	CHECK(near(observed.position[0], 0.1f) && near(observed.position[1], 1.9f) &&
 		near(observed.velocity[1], -1.0f), "semi-implicit Euler gravity");
 	for (int i = 0; i < 9; ++i) CHECK(world.step(), "falling step");

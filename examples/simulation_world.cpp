@@ -11,7 +11,7 @@ int main()
 	const BodyId ball = world.addSphere({{0.0f, 3.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f});
 	if (ball == invalidBodyId) return 1;
 	double accumulator = 0.0;
-	const double tickSeconds = static_cast<double>(fixedStep);
+	const double tickSeconds = static_cast<double>(world.configuration().fixedStepSeconds);
 	unsigned int ticks = 0;
 	SphereBody previous{};
 	SphereBody current{};

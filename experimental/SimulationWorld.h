@@ -22,6 +22,13 @@ struct SphereSnapshot {
 	SphereBody body;
 };
 
+struct WorldConfiguration {
+	std::size_t capacity;
+	float fixedStepSeconds;
+	std::array<float, 3> gravity;
+	unsigned int contactIterations;
+};
+
 class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
@@ -39,6 +46,7 @@ public:
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
 	bool removeSphere(BodyId id);
 	bool step();
+	WorldConfiguration configuration() const noexcept;
 	std::size_t bodyCount() const noexcept;
 	std::uint64_t stepCount() const noexcept;
 
