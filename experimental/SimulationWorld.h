@@ -23,6 +23,11 @@ struct SphereSnapshot {
 	SphereBody body;
 };
 
+struct SphereOverlapPair {
+	BodyId first;
+	BodyId second;
+};
+
 struct SphereSegmentHit {
 	BodyId id;
 	float fraction;
@@ -68,6 +73,7 @@ public:
 	bool queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
 		BodyId ignoredBody = invalidBodyId) const;
+	bool querySpherePairs(SphereOverlapPair* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		SphereSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
 	bool queryFloorSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,

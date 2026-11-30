@@ -158,6 +158,33 @@ bool SimulationWorld::queryAabb(const std::array<float, 3>& minimum, const std::
 	return true;
 }
 
+bool SimulationWorld::querySpherePairs(SphereOverlapPair* results, std::size_t resultCapacity,
+	std::size_t& totalMatches) const
+{
+	if (resultCapacity != 0 && results == nullptr) return false;
+	const std::size_t size = bodies_.size();
+	if (size > 1) {
+		std::size_t a = size;
+		std::size_t b = size - 1;
+		if (a % 2 == 0) a /= 2;
+		else b /= 2;
+		if (a > std::numeric_limits<std::size_t>::max() / b) return false;
+	}
+	std::size_t count = 0;
+	for (std::size_t first = 0; first < size; ++first) {
+		const Sphere a{bodies_[first].body.position, bodies_[first].body.radius};
+		for (std::size_t second = first + 1; second < size; ++second) {
+			const Sphere b{bodies_[second].body.position, bodies_[second].body.radius};
+			if (a.intersects(b)) {
+				if (count < resultCapacity) results[count] = {bodies_[first].id, bodies_[second].id};
+				++count;
+			}
+		}
+	}
+	totalMatches = count;
+	return true;
+}
+
 bool SimulationWorld::querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 	SphereSegmentHit& hit, BodyId ignoredBody) const
 {
