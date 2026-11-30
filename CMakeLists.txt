@@ -386,6 +386,10 @@ add_executable(test_simulation_replay_file tests/test_simulation_replay_file.cpp
 target_link_libraries(test_simulation_replay_file PRIVATE phase17_replay_example)
 add_test(NAME test_simulation_replay_file COMMAND test_simulation_replay_file)
 
+add_executable(test_simulation_replay_playback tests/test_simulation_replay_playback.cpp)
+target_link_libraries(test_simulation_replay_playback PRIVATE phase17_replay_example)
+add_test(NAME test_simulation_replay_playback COMMAND test_simulation_replay_playback)
+
 add_executable(simulation_replay_scene_example examples/simulation_replay_scene.cpp)
 target_link_libraries(simulation_replay_scene_example PRIVATE phase17_replay_example)
 add_test(NAME simulation_replay_scene_example COMMAND simulation_replay_scene_example)
@@ -511,6 +515,8 @@ if(WIN32)
     target_link_libraries(simulation_window_demo PRIVATE phase17_simulation_world user32 gdi32)
     add_executable(simulation_3d_window_demo WIN32 examples/simulation_3d_window.cpp)
     target_link_libraries(simulation_3d_window_demo PRIVATE phase17_simulation_world user32 gdi32 opengl32)
+    add_executable(simulation_replay_viewer WIN32 examples/simulation_replay_viewer.cpp)
+    target_link_libraries(simulation_replay_viewer PRIVATE phase17_replay_example user32 gdi32 opengl32 shell32)
 endif()
 
 add_executable(test_engine_integration tests/test_engine_integration.cpp)

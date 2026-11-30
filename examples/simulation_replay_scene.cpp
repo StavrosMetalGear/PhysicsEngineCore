@@ -30,11 +30,20 @@ int main(int argc, char** argv)
 	const SphereBody oldB{{2.0f, 2.0f, -4.0f}, {}, 0.5f, true};
 	const SphereBody newA{{6.0f, 2.0f, 4.0f}, {}, 0.5f, true};
 	SphereBody invalid = oldB; invalid.radius = -1.0f;
-	if (add(player) != 1 || add(oldA) != 2 || add(oldB) != 3 || add(newA) != 4) return 1;
+	if (add(player) != 1 || add(oldA) != 2 || add(oldB) != 3) return 1;
+	auto steps = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			Event step; step.action = Action::Step; step.tick = world.stepCount(); step.success = world.step();
+			log.events.push_back(step); if (!step.success || !capture()) return false;
+		}
+		return true;
+	};
+	if (!steps(4) || add(newA) != 4) return 1;
 	if (add(invalid) != invalidBodyId || !remove(4)) return 1;
 	if (add(newA) != 5 || add(oldB) != 6 || !remove(2) || !remove(3)) return 1;
-	Event step; step.action = Action::Step; step.tick = world.stepCount(); step.success = world.step();
-	log.events.push_back(step); if (!step.success || !capture()) return 1;
+	if (!steps(8)) return 1;
+	SphereBody finalPlayer{};
+	if (!world.getSphere(1, finalPlayer) || finalPlayer.position[0] != 3.0f || world.stepCount() != 12) return 1;
 	std::string bytes;
 	Log decoded;
 	std::vector<Frame> replayed;
