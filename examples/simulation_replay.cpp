@@ -99,9 +99,9 @@ bool number(std::istream& in, T& value)
 
 bool boolean(std::istream& in, bool& value)
 {
-	unsigned int n = 0;
-	if (!number(in, n) || n > 1) return false;
-	value = n != 0;
+	std::string text;
+	if (!token(in, text) || (text != "0" && text != "1")) return false;
+	value = text == "1";
 	return true;
 }
 

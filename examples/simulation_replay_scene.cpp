@@ -1,11 +1,12 @@
-#include "simulation_replay.h"
+#include "simulation_replay_file.h"
 
 #include <iostream>
 #include <utility>
 
-int main()
+int main(int argc, char** argv)
 {
 	using namespace simulation_replay;
+	if (argc > 2) { std::cerr << "Usage: simulation_replay_scene_example [new-file-path]\n"; return 1; }
 	const WorldConfiguration config{5, 0.25f, {0.0f, 0.0f, 0.0f}, 1, 0.0f, 0.0f};
 	SimulationWorld world(config.capacity, config.fixedStepSeconds, config.gravity);
 	Log log; log.configuration = config;
@@ -37,7 +38,12 @@ int main()
 	std::string bytes;
 	Log decoded;
 	std::vector<Frame> replayed;
-	if (!write(log, bytes) || !read(bytes, decoded) || !replay(decoded, replayed) || replayed.size() != recorded.size()) return 1;
+	if (argc == 2) {
+		std::string error;
+		if (!writeNewFile(argv[1], log, error)) { std::cerr << error << '\n'; return 1; }
+		if (!readFile(argv[1], decoded, error)) { std::cerr << error << '\n'; return 1; }
+	} else if (!write(log, bytes) || !read(bytes, decoded)) return 1;
+	if (!replay(decoded, replayed) || replayed.size() != recorded.size()) return 1;
 	for (std::size_t i = 0; i < recorded.size(); ++i) {
 		if (recorded[i].tick != replayed[i].tick || recorded[i].bodies.size() != replayed[i].bodies.size()) return 1;
 		for (std::size_t j = 0; j < recorded[i].bodies.size(); ++j) {
@@ -46,6 +52,6 @@ int main()
 				a.body.radius != b.body.radius || a.body.isStatic != b.body.isStatic || a.body.mass != b.body.mass) return 1;
 		}
 	}
-	std::cout << "Recorded and replayed chunk rollback and recovery (" << bytes.size() << " bytes).\n";
+	std::cout << "Recorded and replayed chunk rollback and recovery.\n";
 	return 0;
 }

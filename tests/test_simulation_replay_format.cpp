@@ -75,6 +75,8 @@ int main()
 	corrupt = bytes; const auto remove = corrupt.find("REMOVE 0 4 1");
 	CHECK(remove != std::string::npos, "remove event found");
 	corrupt.replace(remove, 12, "REMOVE 0 4 2"); CHECK(reject(corrupt), "invalid boolean rejected");
+	corrupt = bytes; corrupt.replace(remove, 12, "REMOVE 0 4 01");
+	CHECK(reject(corrupt), "noncanonical boolean rejected");
 	corrupt = bytes; const auto events = corrupt.find("EVENTS 15");
 	CHECK(events != std::string::npos, "event count found");
 	corrupt.replace(events, 9, "EVENTS 10001"); CHECK(reject(corrupt), "excessive event count rejected");
