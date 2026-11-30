@@ -46,6 +46,10 @@ int main()
 		!switchChunk(small, smallFirst, smallSecond) && active(small, smallFirst) &&
 		small.bodyCount() == 3 && !active(small, smallSecond), "capacity failure preserves old chunk");
 	const auto stale = smallFirst.ids;
+	smallFirst.ids[1] = smallFirst.ids[0];
+	CHECK(!active(small, smallFirst) && !unload(small, smallFirst) && small.bodyCount() == 3 &&
+		!switchChunk(small, smallFirst, smallSecond), "duplicate mapping rejected without mutation");
+	smallFirst.ids = stale;
 	CHECK(small.removeSphere(stale[1]) && !unload(small, smallFirst) &&
 		small.getSphere(stale[0], body) && !switchChunk(small, smallFirst, smallSecond),
 		"stale mapping rejected before mutation");
