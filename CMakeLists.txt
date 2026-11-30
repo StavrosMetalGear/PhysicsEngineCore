@@ -383,6 +383,10 @@ add_executable(test_simulation_contacts tests/test_simulation_contacts.cpp)
 target_link_libraries(test_simulation_contacts PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_contacts COMMAND test_simulation_contacts)
 
+add_executable(test_simulation_pair_order tests/test_simulation_pair_order.cpp)
+target_link_libraries(test_simulation_pair_order PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_pair_order COMMAND test_simulation_pair_order)
+
 add_executable(test_simulation_mass tests/test_simulation_mass.cpp)
 target_link_libraries(test_simulation_mass PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_mass COMMAND test_simulation_mass)
