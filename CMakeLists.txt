@@ -1,4 +1,40 @@
-# ╔══════════════════════════════════════════════════════════════════════════════╗
+Continue Phase 17 of PhysicsEngineCore through multiple related milestones.
+Prioritize correctness and a practical small open-world integration path.
+
+First inspect ROADMAP.txt, experimental/README.md, the simulation world,
+streaming example, replay fixtures, relevant tests, and git status. Preserve
+all uncommitted changes. Do not commit or push.
+
+Create a short plan, then:
+
+1. Extend the host-side chunk example to cover multiple static bodies per
+   chunk. Define capacity checks, loading failure and rollback behavior,
+   stable host-to-world ID mappings, unloading, and reload behavior. Keep
+   this separate from the installed physics API and renderer.
+
+2. Add integration tests for successful transitions, insufficient capacity,
+   invalid body data, rollback, stale IDs, repeated load/unload, and movement
+   across chunk boundaries. Ensure a failed transition does not leave a
+   partially loaded chunk or silently lose the previously active chunk.
+
+3. Extend same-build replay coverage to include ordered chunk transitions,
+   failed loads, removals, replacement IDs, and step outcomes. Document what
+   a future persistent replay format would need; do not claim cross-platform
+   determinism or implement a file format without a clear design.
+
+4. Continue with the next safe correctness milestone that supports this
+   workflow. Add tests and documentation, validate it, and continue without
+   asking after every increment.
+
+Do not optimize the solver or integrate broadphase without a measured baseline
+and demonstrated correctness. Profiling previously required interaction
+unavailable in Autopilot: if still blocked, report it and proceed only with
+correctness work. Do not claim zero allocations or Android performance.
+
+Run the workspace build and the MSVC Release CTest suite. Stop for repeated
+tool failures or significant unsafe design decisions. Report completed
+milestones, test results, limitations, and all uncommitted files. Do not mark
+Phase 17 complete unless its requirements are met and verified.# ╔══════════════════════════════════════════════════════════════════════════════╗
 #  PhysicsEngineCore — Unified physics engine aggregating all 8 submodules
 #
 #  Compiles all physics source files from every submodule directly into a
@@ -386,6 +422,14 @@ add_test(NAME test_simulation_contacts COMMAND test_simulation_contacts)
 add_executable(test_simulation_pair_order tests/test_simulation_pair_order.cpp)
 target_link_libraries(test_simulation_pair_order PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_pair_order COMMAND test_simulation_pair_order)
+
+add_executable(test_simulation_chunks tests/test_simulation_chunks.cpp)
+target_link_libraries(test_simulation_chunks PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_chunks COMMAND test_simulation_chunks)
+
+add_executable(test_simulation_chunk_replay tests/test_simulation_chunk_replay.cpp)
+target_link_libraries(test_simulation_chunk_replay PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_chunk_replay COMMAND test_simulation_chunk_replay)
 
 add_executable(test_simulation_mass tests/test_simulation_mass.cpp)
 target_link_libraries(test_simulation_mass PRIVATE phase17_simulation_world)
