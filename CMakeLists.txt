@@ -375,6 +375,17 @@ add_library(phase17_simulation_world STATIC experimental/SimulationWorld.cpp)
 target_include_directories(phase17_simulation_world PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(phase17_simulation_world PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+add_library(phase17_replay_example STATIC examples/simulation_replay.cpp)
+target_link_libraries(phase17_replay_example PUBLIC phase17_simulation_world)
+
+add_executable(test_simulation_replay_format tests/test_simulation_replay_format.cpp)
+target_link_libraries(test_simulation_replay_format PRIVATE phase17_replay_example)
+add_test(NAME test_simulation_replay_format COMMAND test_simulation_replay_format)
+
+add_executable(simulation_replay_scene_example examples/simulation_replay_scene.cpp)
+target_link_libraries(simulation_replay_scene_example PRIVATE phase17_replay_example)
+add_test(NAME simulation_replay_scene_example COMMAND simulation_replay_scene_example)
+
 add_executable(test_simulation_world tests/test_simulation_world.cpp)
 target_link_libraries(test_simulation_world PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_world COMMAND test_simulation_world)

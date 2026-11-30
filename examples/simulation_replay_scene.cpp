@@ -1,0 +1,51 @@
+#include "simulation_replay.h"
+
+#include <iostream>
+#include <utility>
+
+int main()
+{
+	using namespace simulation_replay;
+	const WorldConfiguration config{5, 0.25f, {0.0f, 0.0f, 0.0f}, 1, 0.0f, 0.0f};
+	SimulationWorld world(config.capacity, config.fixedStepSeconds, config.gravity);
+	Log log; log.configuration = config;
+	std::vector<Frame> recorded;
+	auto capture = [&]() {
+		Frame f; f.tick = world.stepCount(); f.bodies.resize(world.bodyCount());
+		std::size_t count = 0;
+		if (!world.copySpheres(f.bodies.data(), f.bodies.size(), count) || count != f.bodies.size()) return false;
+		recorded.push_back(std::move(f)); return true;
+	};
+	auto add = [&](const SphereBody& body) {
+		Event e; e.action = Action::Add; e.tick = world.stepCount(); e.body = body; e.id = world.addSphere(body);
+		log.events.push_back(e); return capture() ? e.id : invalidBodyId;
+	};
+	auto remove = [&](BodyId id) {
+		Event e; e.action = Action::Remove; e.tick = world.stepCount(); e.id = id; e.success = world.removeSphere(id);
+		log.events.push_back(e); return capture() && e.success;
+	};
+	const SphereBody player{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
+	const SphereBody oldA{{2.0f, 2.0f, 4.0f}, {}, 0.5f, true};
+	const SphereBody oldB{{2.0f, 2.0f, -4.0f}, {}, 0.5f, true};
+	const SphereBody newA{{6.0f, 2.0f, 4.0f}, {}, 0.5f, true};
+	SphereBody invalid = oldB; invalid.radius = -1.0f;
+	if (add(player) != 1 || add(oldA) != 2 || add(oldB) != 3 || add(newA) != 4) return 1;
+	if (add(invalid) != invalidBodyId || !remove(4)) return 1;
+	if (add(newA) != 5 || add(oldB) != 6 || !remove(2) || !remove(3)) return 1;
+	Event step; step.action = Action::Step; step.tick = world.stepCount(); step.success = world.step();
+	log.events.push_back(step); if (!step.success || !capture()) return 1;
+	std::string bytes;
+	Log decoded;
+	std::vector<Frame> replayed;
+	if (!write(log, bytes) || !read(bytes, decoded) || !replay(decoded, replayed) || replayed.size() != recorded.size()) return 1;
+	for (std::size_t i = 0; i < recorded.size(); ++i) {
+		if (recorded[i].tick != replayed[i].tick || recorded[i].bodies.size() != replayed[i].bodies.size()) return 1;
+		for (std::size_t j = 0; j < recorded[i].bodies.size(); ++j) {
+			const auto& a = recorded[i].bodies[j]; const auto& b = replayed[i].bodies[j];
+			if (a.id != b.id || a.body.position != b.body.position || a.body.velocity != b.body.velocity ||
+				a.body.radius != b.body.radius || a.body.isStatic != b.body.isStatic || a.body.mass != b.body.mass) return 1;
+		}
+	}
+	std::cout << "Recorded and replayed chunk rollback and recovery (" << bytes.size() << " bytes).\n";
+	return 0;
+}
