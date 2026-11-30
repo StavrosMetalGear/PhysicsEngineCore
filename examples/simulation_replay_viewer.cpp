@@ -1,6 +1,7 @@
 #include "simulation_replay_file.h"
 #include "simulation_replay_playback.h"
 #include "simulation_replay_camera.h"
+#include "simulation_replay_selection.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -14,6 +15,9 @@
 #include <filesystem>
 #include <initializer_list>
 #include <exception>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -24,6 +28,7 @@ constexpr double pi = 3.14159265358979323846;
 struct Viewer {
 	Playback playback;
 	ReplayCamera camera;
+	ReplaySelection selection;
 	HDC dc = nullptr;
 	HGLRC context = nullptr;
 	GLuint font = 0;
@@ -37,6 +42,26 @@ void releaseGraphics(HWND window, Viewer& viewer)
 	viewer.font = 0;
 	if (viewer.context) { wglMakeCurrent(nullptr, nullptr); wglDeleteContext(viewer.context); viewer.context = nullptr; }
 	if (viewer.dc) { ReleaseDC(window, viewer.dc); viewer.dc = nullptr; }
+}
+
+std::string bodyText(const SphereSnapshot* snapshot)
+{
+	if (!snapshot) return "No body selected (Tab / Shift+Tab)";
+	const auto& body = snapshot->body;
+	std::ostringstream out; out.imbue(std::locale::classic()); out << std::setprecision(6);
+	out << "ID " << snapshot->id << (body.isStatic ? " static" : " dynamic")
+		<< "  pos (" << body.position[0] << ", " << body.position[1] << ", " << body.position[2] << ')';
+	return out.str();
+}
+
+std::string bodyDetails(const SphereSnapshot* snapshot)
+{
+	if (!snapshot) return "";
+	const auto& body = snapshot->body;
+	std::ostringstream out; out.imbue(std::locale::classic()); out << std::setprecision(6);
+	out << "vel (" << body.velocity[0] << ", " << body.velocity[1] << ", " << body.velocity[2]
+		<< ")  radius " << body.radius << "  mass " << body.mass;
+	return out.str();
 }
 
 bool initializeGraphics(HWND window, Viewer& viewer)
@@ -153,7 +178,8 @@ bool render(HWND window, Viewer& viewer)
 	if (const Frame* frame = viewer.playback.frame()) {
 		for (const SphereSnapshot& snapshot : frame->bodies) {
 			const auto& body = snapshot.body;
-			if (body.isStatic) glColor3f(0.72f, 0.27f, 0.16f); else glColor3f(0.12f, 0.35f, 0.92f);
+			if (snapshot.id == viewer.selection.id()) glColor3f(1.0f, 0.85f, 0.05f);
+			else if (body.isStatic) glColor3f(0.72f, 0.27f, 0.16f); else glColor3f(0.12f, 0.35f, 0.92f);
 			glPushMatrix(); glTranslated(static_cast<double>(body.position[0]) - center[0],
 				static_cast<double>(body.position[1]) - center[1], static_cast<double>(body.position[2]) - center[2]);
 			drawSphere(body.radius); glPopMatrix();
@@ -163,13 +189,16 @@ bool render(HWND window, Viewer& viewer)
 	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, width, 0, height, -1, 1);
 	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
 	glColor3f(0.08f, 0.08f, 0.08f); glBegin(GL_QUADS);
-	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 58); glVertex2i(0, height - 58); glEnd();
+	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 108); glVertex2i(0, height - 108); glEnd();
 	const Event* event = viewer.playback.event();
 	const bool failed = event && (event->action == Action::Add ? event->id == invalidBodyId : !event->success);
 	if (failed) glColor3f(1.0f, 0.4f, 0.35f); else glColor3f(1.0f, 1.0f, 1.0f);
 	drawText(viewer, 10, height - 23, statusText(viewer));
 	glColor3f(1.0f, 1.0f, 1.0f);
-	drawText(viewer, 10, height - 48, "Blue: dynamic   Brown: static   F: frame   H: controls");
+	drawText(viewer, 10, height - 48, "Blue: dynamic  Brown: static  Yellow: selected  H: controls");
+	const SphereSnapshot* selected = viewer.selection.selected(viewer.playback.frame());
+	drawText(viewer, 10, height - 73, bodyText(selected));
+	drawText(viewer, 10, height - 98, bodyDetails(selected));
 	glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING);
 	return SwapBuffers(viewer.dc) != FALSE;
 }
@@ -198,6 +227,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		if (wParam == timerId) {
 			const auto now = std::chrono::steady_clock::now();
 			viewer->playback.advance(std::chrono::duration<double>(now - viewer->previous).count());
+			viewer->selection.reconcile(viewer->playback.frame());
 			viewer->previous = now; updateTitle(window, *viewer); InvalidateRect(window, nullptr, FALSE);
 		}
 		return 0;
@@ -208,6 +238,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		if (wParam == VK_SPACE) viewer->playback.setPaused(!viewer->playback.paused());
 		else if (wParam == VK_RIGHT) { viewer->playback.setPaused(true); viewer->playback.step(); }
 		else if (wParam == 'R') viewer->playback.restart();
+		else if (wParam == VK_TAB) viewer->selection.next(viewer->playback.frame(), (GetKeyState(VK_SHIFT) & 0x8000) != 0);
 		else if (wParam == 'F') {
 			RECT client{};
 			if (GetClientRect(window, &client) && client.right > client.left && client.bottom > client.top)
@@ -224,7 +255,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		else if (wParam == 'Q') viewer->camera.zoom(0.8);
 		else if (wParam == 'E') viewer->camera.zoom(1.25);
 		else if (wParam == 'H') MessageBoxW(window,
-			L"Space: pause/resume   Right: step   R: restart\n+/-: playback speed   F: frame current bodies\nI/J/K/L: orbit   W/A/S/D: pan   Q/E: zoom   Esc: quit\nBlue = dynamic; brown = static. Failed commands pause playback.",
+			L"Space: pause/resume   Right: step   R: restart\nTab / Shift+Tab: select body   +/-: playback speed\nF: frame   I/J/K/L: orbit   W/A/S/D: pan   Q/E: zoom   Esc: quit\nBlue = dynamic; brown = static; yellow = selected. Failed commands pause playback.",
 			L"Replay viewer controls", MB_OK | MB_ICONINFORMATION);
 		else if (wParam == VK_OEM_PLUS || wParam == VK_ADD)
 			viewer->playback.setSpeed((std::min)(8.0, viewer->playback.speed() * 2.0));
@@ -233,6 +264,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		if (wParam == VK_SPACE || wParam == VK_RIGHT || wParam == 'R' || wParam == 'H' ||
 			wParam == VK_OEM_PLUS || wParam == VK_ADD || wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT)
 			viewer->previous = std::chrono::steady_clock::now();
+		viewer->selection.reconcile(viewer->playback.frame());
 		updateTitle(window, *viewer); InvalidateRect(window, nullptr, FALSE); return 0;
 	case WM_ERASEBKGND: return 1;
 	case WM_PAINT: {

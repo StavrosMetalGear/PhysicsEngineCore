@@ -11,10 +11,11 @@ int main(int argc, char** argv)
 	SimulationWorld world(config.capacity, config.fixedStepSeconds, config.gravity);
 	Log log; log.configuration = config;
 	std::vector<Frame> recorded;
+	bool captured = true;
 	auto capture = [&]() {
 		Frame f; f.tick = world.stepCount(); f.bodies.resize(world.bodyCount());
 		std::size_t count = 0;
-		if (!world.copySpheres(f.bodies.data(), f.bodies.size(), count) || count != f.bodies.size()) return false;
+		if (!world.copySpheres(f.bodies.data(), f.bodies.size(), count) || count != f.bodies.size()) { captured = false; return false; }
 		recorded.push_back(std::move(f)); return true;
 	};
 	auto add = [&](const SphereBody& body) {
@@ -40,12 +41,20 @@ int main(int argc, char** argv)
 		return true;
 	};
 	if (!steps(4) || add(newA) != 5) return 1;
-	if (add(invalid) != invalidBodyId || !remove(5)) return 1;
+	if (add(invalid) != invalidBodyId || !captured || !remove(5)) return 1;
 	if (add(newA) != 6 || add(oldB) != 7 || !remove(2) || !remove(3)) return 1;
 	if (!steps(8)) return 1;
 	SphereBody finalPlayer{}, finalCompanion{};
 	if (!world.getSphere(1, finalPlayer) || finalPlayer.position[0] != 3.0f ||
 		!world.getSphere(4, finalCompanion) || finalCompanion.position[0] != 1.5f || world.stepCount() != 12) return 1;
+	if (!remove(4)) return 1;
+	Event stale; stale.action = Action::Remove; stale.tick = world.stepCount(); stale.id = 4;
+	stale.success = world.removeSphere(stale.id); log.events.push_back(stale);
+	if (stale.success || !capture()) return 1;
+	const SphereBody replacement{{-1.0f, 2.0f, -2.0f}, {0.5f, 0.0f, 0.0f}, 0.5f};
+	if (add(replacement) != 8 || !steps(2)) return 1;
+	SphereBody finalReplacement{};
+	if (!world.getSphere(8, finalReplacement) || finalReplacement.position[0] != -0.75f || world.stepCount() != 14) return 1;
 	std::string bytes;
 	Log decoded;
 	std::vector<Frame> replayed;

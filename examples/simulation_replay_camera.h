@@ -24,19 +24,23 @@ public:
 			}
 		}
 		double extent = 0.0;
+		std::array<double, 3> center{};
 		for (std::size_t axis = 0; axis < 3; ++axis) {
-			center_[axis] = low[axis] + (high[axis] - low[axis]) * 0.5;
+			center[axis] = low[axis] + (high[axis] - low[axis]) * 0.5;
 			extent = (std::max)(extent, (high[axis] - low[axis]) * 0.5);
 		}
 		const double radius = (std::max)(extent * std::sqrt(3.0), 0.001);
 		const double halfAngle = std::atan((std::min)(1.0, aspect) * (2.0 / 3.0));
-		distance_ = radius * 1.25 / std::sin(halfAngle);
+		const double distance = radius * 1.25 / std::sin(halfAngle);
+		if (!std::isfinite(distance) || distance < 1e-5 || distance > 1e42) return false;
+		center_ = center;
+		distance_ = distance;
 		return true;
 	}
 	void orbit(double yaw, double pitch)
 	{
 		if (!std::isfinite(yaw) || !std::isfinite(pitch)) return;
-		yaw_ = std::remainder(yaw_ + yaw, 360.0);
+		yaw_ = std::remainder(yaw_ + std::remainder(yaw, 360.0), 360.0);
 		pitch_ = (std::max)(-89.0, (std::min)(89.0, pitch_ + pitch));
 	}
 	void zoom(double factor)

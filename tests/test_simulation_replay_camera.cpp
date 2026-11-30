@@ -32,6 +32,11 @@ int main()
 	frame.bodies[1].body.position[0] = -std::numeric_limits<float>::max();
 	CHECK(camera.frame(&frame, 1.0) && std::isfinite(camera.distance()) && camera.distance() > 1e38,
 		"extreme finite positions framed without float overflow");
+	const auto extremeCenter = camera.center(); const double extremeDistance = camera.distance();
+	CHECK(!camera.frame(&frame, std::numeric_limits<double>::denorm_min()) &&
+		camera.center() == extremeCenter && camera.distance() == extremeDistance, "unrepresentable framing preserves state");
+	camera.orbit(std::numeric_limits<double>::max(), 0.0);
+	CHECK(std::isfinite(camera.yaw()), "extreme finite orbit remains finite");
 	std::cout << "Replay camera checks passed.\n";
 	return 0;
 }
