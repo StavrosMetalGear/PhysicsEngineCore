@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfenv>
 #include <cmath>
 #include <limits>
 
@@ -19,6 +20,7 @@ inline Result guardedStep(SimulationWorld& world, const Chunk& chunk, BodyId pla
 {
 	if (!std::isfinite(minimumX) || !std::isfinite(maximumX) || minimumX >= maximumX ||
 		!std::isfinite(maximumDisplacement) || maximumDisplacement <= 0.0f || !active(world, chunk)) return Result::Paused;
+	if (!std::numeric_limits<float>::is_iec559 || std::fegetround() != FE_TONEAREST) return Result::Paused;
 	const WorldConfiguration config = world.configuration();
 	if (config.gravity != std::array<float, 3>{0.0f, 0.0f, 0.0f}) return Result::Paused;
 	std::array<SphereSnapshot, 16> snapshot{};
@@ -39,10 +41,20 @@ inline Result guardedStep(SimulationWorld& world, const Chunk& chunk, BodyId pla
 	const float endpoint = body.position[0] + displacement;
 	if (!std::isfinite(displacement) || !std::isfinite(endpoint) || std::fabs(displacement) > maximumDisplacement)
 		return Result::Paused;
+	const float endpointLow = std::nextafter(endpoint, -std::numeric_limits<float>::infinity());
+	const float endpointHigh = std::nextafter(endpoint, std::numeric_limits<float>::infinity());
+	if (!std::isfinite(endpointLow) || !std::isfinite(endpointHigh)) return Result::Paused;
+	const double exactEndpoint = static_cast<double>(body.position[0]) +
+		static_cast<double>(body.velocity[0]) * config.fixedStepSeconds;
+	const double lowerEndpoint = (std::min)(static_cast<double>(endpointLow), exactEndpoint);
+	const double upperEndpoint = (std::max)(static_cast<double>(endpointHigh), exactEndpoint);
+	if (!std::isfinite(exactEndpoint) ||
+		lowerEndpoint < static_cast<double>(body.position[0]) - maximumDisplacement ||
+		upperEndpoint > static_cast<double>(body.position[0]) + maximumDisplacement) return Result::Paused;
 	const double negativeInfinity = -std::numeric_limits<double>::infinity();
 	const double positiveInfinity = std::numeric_limits<double>::infinity();
-	const double low = std::nextafter(static_cast<double>((std::min)(body.position[0], endpoint)) - body.radius, negativeInfinity);
-	const double high = std::nextafter(static_cast<double>((std::max)(body.position[0], endpoint)) + body.radius, positiveInfinity);
+	const double low = std::nextafter((std::min)(static_cast<double>(body.position[0]), lowerEndpoint) - body.radius, negativeInfinity);
+	const double high = std::nextafter((std::max)(static_cast<double>(body.position[0]), upperEndpoint) + body.radius, positiveInfinity);
 	if (low <= minimumX || high >= maximumX) return Result::Paused;
 	for (std::size_t i = 0; i < count; ++i) {
 		const SphereBody& obstacle = snapshot[i].body;
