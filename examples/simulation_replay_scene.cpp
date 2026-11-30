@@ -7,7 +7,7 @@ int main(int argc, char** argv)
 {
 	using namespace simulation_replay;
 	if (argc > 2) { std::cerr << "Usage: simulation_replay_scene_example [new-file-path]\n"; return 1; }
-	const WorldConfiguration config{5, 0.25f, {0.0f, 0.0f, 0.0f}, 1, 0.0f, 0.0f};
+	const WorldConfiguration config{6, 0.25f, {0.0f, 0.0f, 0.0f}, 1, 0.0f, 0.0f};
 	SimulationWorld world(config.capacity, config.fixedStepSeconds, config.gravity);
 	Log log; log.configuration = config;
 	std::vector<Frame> recorded;
@@ -26,11 +26,12 @@ int main(int argc, char** argv)
 		log.events.push_back(e); return capture() && e.success;
 	};
 	const SphereBody player{{0.0f, 2.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f};
+	const SphereBody companion{{0.0f, 2.0f, -2.0f}, {0.5f, 0.0f, 0.0f}, 0.5f};
 	const SphereBody oldA{{2.0f, 2.0f, 4.0f}, {}, 0.5f, true};
 	const SphereBody oldB{{2.0f, 2.0f, -4.0f}, {}, 0.5f, true};
 	const SphereBody newA{{6.0f, 2.0f, 4.0f}, {}, 0.5f, true};
 	SphereBody invalid = oldB; invalid.radius = -1.0f;
-	if (add(player) != 1 || add(oldA) != 2 || add(oldB) != 3) return 1;
+	if (add(player) != 1 || add(oldA) != 2 || add(oldB) != 3 || add(companion) != 4) return 1;
 	auto steps = [&](int count) {
 		for (int i = 0; i < count; ++i) {
 			Event step; step.action = Action::Step; step.tick = world.stepCount(); step.success = world.step();
@@ -38,12 +39,13 @@ int main(int argc, char** argv)
 		}
 		return true;
 	};
-	if (!steps(4) || add(newA) != 4) return 1;
-	if (add(invalid) != invalidBodyId || !remove(4)) return 1;
-	if (add(newA) != 5 || add(oldB) != 6 || !remove(2) || !remove(3)) return 1;
+	if (!steps(4) || add(newA) != 5) return 1;
+	if (add(invalid) != invalidBodyId || !remove(5)) return 1;
+	if (add(newA) != 6 || add(oldB) != 7 || !remove(2) || !remove(3)) return 1;
 	if (!steps(8)) return 1;
-	SphereBody finalPlayer{};
-	if (!world.getSphere(1, finalPlayer) || finalPlayer.position[0] != 3.0f || world.stepCount() != 12) return 1;
+	SphereBody finalPlayer{}, finalCompanion{};
+	if (!world.getSphere(1, finalPlayer) || finalPlayer.position[0] != 3.0f ||
+		!world.getSphere(4, finalCompanion) || finalCompanion.position[0] != 1.5f || world.stepCount() != 12) return 1;
 	std::string bytes;
 	Log decoded;
 	std::vector<Frame> replayed;

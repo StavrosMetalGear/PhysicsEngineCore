@@ -23,12 +23,13 @@ public:
 	void restart() { position_ = 0; paused_ = true; elapsed_ = 0.0; }
 	bool step()
 	{
+		paused_ = true;
+		elapsed_ = 0.0;
 		if (position_ == frames_.size()) return false;
 		++position_;
-		elapsed_ = 0.0;
 		return true;
 	}
-	void setPaused(bool paused) { paused_ = paused; elapsed_ = 0.0; }
+	void setPaused(bool paused) { paused_ = paused || position_ == frames_.size(); elapsed_ = 0.0; }
 	bool paused() const { return paused_; }
 	bool setSpeed(double speed)
 	{
@@ -43,10 +44,10 @@ public:
 		if (paused_ || !std::isfinite(seconds) || seconds < 0.0) return;
 		elapsed_ += (std::min)(seconds, 1.0) * speed_;
 		if (elapsed_ >= 0.5 && position_ < frames_.size()) {
-			elapsed_ = 0.0;
+			elapsed_ = (std::min)(elapsed_ - 0.5, 0.5);
 			++position_;
 			const Event& current = log_.events[position_ - 1];
-			if (current.action == Action::Add ? current.id == invalidBodyId : !current.success) paused_ = true;
+			if (current.action == Action::Add ? current.id == invalidBodyId : !current.success) { paused_ = true; elapsed_ = 0.0; }
 		}
 		if (position_ == frames_.size()) { paused_ = true; elapsed_ = 0.0; }
 	}

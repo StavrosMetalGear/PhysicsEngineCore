@@ -21,6 +21,8 @@ int main()
 	CHECK(playback.step() && playback.event()->action == Action::Remove && !playback.event()->success &&
 		playback.frame()->tick == 0, "failed event visible at unchanged tick");
 	CHECK(playback.step() && playback.frame()->tick == 1 && !playback.step(), "last event and end");
+	playback.setPaused(false);
+	CHECK(playback.paused(), "cannot play beyond end");
 	playback.restart();
 	CHECK(playback.paused() && playback.position() == 0 && !playback.event(), "restart");
 	CHECK(!playback.setSpeed(0.0) && !playback.setSpeed(std::numeric_limits<double>::quiet_NaN()) &&
@@ -38,6 +40,8 @@ int main()
 	CHECK(!playback.load(invalid) && playback.position() == 3 && playback.count() == 3, "invalid load preserves state");
 	Log empty; empty.configuration = log.configuration;
 	CHECK(playback.load(empty) && !playback.step(), "empty replay");
+	playback.setPaused(false);
+	CHECK(playback.paused() && playback.position() == 0, "empty replay cannot play");
 	Event badAdd = add; badAdd.id = invalidBodyId; badAdd.body.radius = -1.0f;
 	Event extreme = add; extreme.body.velocity[0] = std::numeric_limits<float>::max();
 	Event failedStep = step; failedStep.success = false;
@@ -51,6 +55,26 @@ int main()
 	playback.advance(1.0);
 	CHECK(playback.position() == 3 && playback.paused() && !playback.event()->success && playback.frame()->tick == 0,
 		"failed step remains visible without advancing tick");
+	CHECK(playback.load(log) && playback.setSpeed(1.0), "reset timing fixture");
+	playback.setPaused(false); playback.advance(0.2); playback.advance(-1.0);
+	playback.advance(std::numeric_limits<double>::infinity()); playback.advance(0.29);
+	CHECK(playback.position() == 0, "invalid times ignored and fractional time retained");
+	playback.advance(0.02);
+	CHECK(playback.position() == 1 && playback.frame()->tick == 0, "fractional intervals advance in order");
+	playback.advance(1000.0);
+	CHECK(playback.position() == 2 && playback.paused() && !playback.event()->success, "long delay preserves failed same-tick event");
+	playback.advance(1000.0);
+	CHECK(playback.position() == 2, "failed event remains visible while paused");
+	playback.setPaused(false); CHECK(playback.step() && playback.paused() && playback.position() == 3,
+		"manual step pauses even when previously playing");
+	playback.restart(); playback.setPaused(false); playback.advance(0.3); playback.setPaused(true);
+	playback.setPaused(false); playback.advance(0.3);
+	CHECK(playback.position() == 0, "pause discards partial elapsed time");
+	playback.advance(0.2); CHECK(playback.position() == 1, "resume starts new timing interval");
+	playback.restart(); playback.setPaused(false); playback.advance(0.4); playback.advance(0.2);
+	CHECK(playback.position() == 1, "fractional overshoot advances first event");
+	playback.advance(0.39); CHECK(playback.position() == 1, "fractional overshoot retained without early event");
+	playback.advance(0.02); CHECK(playback.position() == 2 && playback.paused(), "retained time reaches next event");
 	std::cout << "Replay playback checks passed.\n";
 	return 0;
 }

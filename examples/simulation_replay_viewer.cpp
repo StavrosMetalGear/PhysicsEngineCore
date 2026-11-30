@@ -1,5 +1,6 @@
 #include "simulation_replay_file.h"
 #include "simulation_replay_playback.h"
+#include "simulation_replay_camera.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <initializer_list>
+#include <exception>
 #include <string>
 
 namespace {
@@ -21,14 +23,18 @@ constexpr double pi = 3.14159265358979323846;
 
 struct Viewer {
 	Playback playback;
+	ReplayCamera camera;
 	HDC dc = nullptr;
 	HGLRC context = nullptr;
+	GLuint font = 0;
 	std::chrono::steady_clock::time_point previous = std::chrono::steady_clock::now();
 	bool failed = false;
 };
 
 void releaseGraphics(HWND window, Viewer& viewer)
 {
+	if (viewer.font && viewer.context && wglMakeCurrent(viewer.dc, viewer.context)) glDeleteLists(viewer.font, 96);
+	viewer.font = 0;
 	if (viewer.context) { wglMakeCurrent(nullptr, nullptr); wglDeleteContext(viewer.context); viewer.context = nullptr; }
 	if (viewer.dc) { ReleaseDC(window, viewer.dc); viewer.dc = nullptr; }
 }
@@ -46,6 +52,16 @@ bool initializeGraphics(HWND window, Viewer& viewer)
 	if (!index || !SetPixelFormat(viewer.dc, index, &format)) return false;
 	viewer.context = wglCreateContext(viewer.dc);
 	if (!viewer.context || !wglMakeCurrent(viewer.dc, viewer.context)) return false;
+	viewer.font = glGenLists(96);
+	if (!viewer.font) return false;
+	HFONT font = CreateFontW(-20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, ANSI_CHARSET,
+		OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Arial");
+	if (!font) return false;
+	HGDIOBJ oldFont = SelectObject(viewer.dc, font);
+	if (!oldFont || oldFont == HGDI_ERROR) { DeleteObject(font); return false; }
+	const bool fontReady = wglUseFontBitmapsW(viewer.dc, 32, 96, viewer.font) != FALSE;
+	SelectObject(viewer.dc, oldFont); DeleteObject(font);
+	if (!fontReady) return false;
 	glEnable(GL_DEPTH_TEST); glEnable(GL_NORMALIZE); glEnable(GL_LIGHTING); glEnable(GL_LIGHT0);
 	glEnable(GL_COLOR_MATERIAL); glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
 	glClearColor(0.72f, 0.84f, 0.95f, 1.0f);
@@ -82,19 +98,35 @@ const wchar_t* actionName(Action action)
 	return L"?";
 }
 
-void updateTitle(HWND window, const Viewer& viewer)
+std::string statusText(const Viewer& viewer)
 {
 	const Event* event = viewer.playback.event();
 	const Frame* frame = viewer.playback.frame();
-	std::wstring title = L"Replay | event " + std::to_wstring(viewer.playback.position()) + L"/" +
-		std::to_wstring(viewer.playback.count()) + L" | tick " + std::to_wstring(frame ? frame->tick : 0);
+	std::string title = "Event " + std::to_string(viewer.playback.position()) + "/" +
+		std::to_string(viewer.playback.count()) + " | Tick " + std::to_string(frame ? frame->tick : 0);
 	if (event) {
 		const bool success = event->action == Action::Add ? event->id != invalidBodyId : event->success;
-		title += L" | "; title += actionName(event->action); title += success ? L" OK" : L" FAILED";
+		const wchar_t* name = actionName(event->action);
+		title += " | "; while (*name) title += static_cast<char>(*name++);
+		title += success ? " OK" : " FAILED";
 	}
-	title += viewer.playback.paused() ? L" | paused" : L" | playing";
-	title += L" | " + std::to_wstring(viewer.playback.speed()) + L"x | Space pause, Right step, R restart, +/- speed";
+	else title += " | BEFORE FIRST EVENT";
+	title += viewer.playback.paused() ? " | PAUSED" : " | PLAYING";
+	title += " | " + std::to_string(viewer.playback.speed()) + "x";
+	return title;
+}
+
+void updateTitle(HWND window, const Viewer& viewer)
+{
+	const std::string text = statusText(viewer);
+	const std::wstring title = L"Replay | " + std::wstring(text.begin(), text.end());
 	SetWindowTextW(window, title.c_str());
+}
+
+void drawText(const Viewer& viewer, int x, int y, const std::string& text)
+{
+	glRasterPos2i(x, y); glListBase(viewer.font - 32);
+	glCallLists(static_cast<GLsizei>(text.size()), GL_UNSIGNED_BYTE, text.data());
 }
 
 bool render(HWND window, Viewer& viewer)
@@ -106,21 +138,39 @@ bool render(HWND window, Viewer& viewer)
 	glViewport(0, 0, width, height); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION); glLoadIdentity();
 	const double aspect = static_cast<double>(width) / height;
-	glFrustum(-0.1 * aspect, 0.1 * aspect, -0.1, 0.1, 0.15, 100.0);
-	glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0.0f, -1.0f, -19.0f);
-	glRotatef(28.0f, 1.0f, 0.0f, 0.0f); glRotatef(-35.0f, 0.0f, 1.0f, 0.0f);
+	const double distance = viewer.camera.distance();
+	const double nearPlane = distance * 0.0001, farPlane = distance * 10000.0;
+	glFrustum(-nearPlane * (2.0 / 3.0) * aspect, nearPlane * (2.0 / 3.0) * aspect,
+		-nearPlane * (2.0 / 3.0), nearPlane * (2.0 / 3.0), nearPlane, farPlane);
+	glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslated(0.0, 0.0, -distance);
+	glRotated(viewer.camera.pitch(), 1.0, 0.0, 0.0); glRotated(viewer.camera.yaw(), 0.0, 1.0, 0.0);
+	const auto& center = viewer.camera.center();
 	const GLfloat light[] = {2.0f, 8.0f, 3.0f, 0.0f}; glLightfv(GL_LIGHT0, GL_POSITION, light);
+	glPushMatrix(); glTranslated(-center[0], -center[1], -center[2]);
 	glColor3f(0.42f, 0.62f, 0.38f); glBegin(GL_QUADS); glNormal3f(0.0f, 1.0f, 0.0f);
 	glVertex3f(-12.0f, 0.0f, -12.0f); glVertex3f(-12.0f, 0.0f, 12.0f);
-	glVertex3f(12.0f, 0.0f, 12.0f); glVertex3f(12.0f, 0.0f, -12.0f); glEnd();
+	glVertex3f(12.0f, 0.0f, 12.0f); glVertex3f(12.0f, 0.0f, -12.0f); glEnd(); glPopMatrix();
 	if (const Frame* frame = viewer.playback.frame()) {
 		for (const SphereSnapshot& snapshot : frame->bodies) {
 			const auto& body = snapshot.body;
 			if (body.isStatic) glColor3f(0.72f, 0.27f, 0.16f); else glColor3f(0.12f, 0.35f, 0.92f);
-			glPushMatrix(); glTranslatef(body.position[0], body.position[1], body.position[2]);
+			glPushMatrix(); glTranslated(static_cast<double>(body.position[0]) - center[0],
+				static_cast<double>(body.position[1]) - center[1], static_cast<double>(body.position[2]) - center[2]);
 			drawSphere(body.radius); glPopMatrix();
 		}
 	}
+	glDisable(GL_DEPTH_TEST); glDisable(GL_LIGHTING);
+	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, width, 0, height, -1, 1);
+	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+	glColor3f(0.08f, 0.08f, 0.08f); glBegin(GL_QUADS);
+	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 58); glVertex2i(0, height - 58); glEnd();
+	const Event* event = viewer.playback.event();
+	const bool failed = event && (event->action == Action::Add ? event->id == invalidBodyId : !event->success);
+	if (failed) glColor3f(1.0f, 0.4f, 0.35f); else glColor3f(1.0f, 1.0f, 1.0f);
+	drawText(viewer, 10, height - 23, statusText(viewer));
+	glColor3f(1.0f, 1.0f, 1.0f);
+	drawText(viewer, 10, height - 48, "Blue: dynamic   Brown: static   F: frame   H: controls");
+	glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING);
 	return SwapBuffers(viewer.dc) != FALSE;
 }
 
@@ -153,15 +203,38 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		return 0;
 	case WM_KEYDOWN:
 		if (wParam == VK_ESCAPE) { DestroyWindow(window); return 0; }
-		if ((lParam & (1LL << 30)) != 0) return 0;
+		if ((lParam & (1LL << 30)) != 0 && wParam != 'W' && wParam != 'A' && wParam != 'S' && wParam != 'D' &&
+			wParam != 'Q' && wParam != 'E' && wParam != 'I' && wParam != 'J' && wParam != 'K' && wParam != 'L') return 0;
 		if (wParam == VK_SPACE) viewer->playback.setPaused(!viewer->playback.paused());
 		else if (wParam == VK_RIGHT) { viewer->playback.setPaused(true); viewer->playback.step(); }
 		else if (wParam == 'R') viewer->playback.restart();
+		else if (wParam == 'F') {
+			RECT client{};
+			if (GetClientRect(window, &client) && client.right > client.left && client.bottom > client.top)
+				viewer->camera.frame(viewer->playback.frame(), static_cast<double>(client.right - client.left) / (client.bottom - client.top));
+		}
+		else if (wParam == 'J') viewer->camera.orbit(-5.0, 0.0);
+		else if (wParam == 'L') viewer->camera.orbit(5.0, 0.0);
+		else if (wParam == 'I') viewer->camera.orbit(0.0, -5.0);
+		else if (wParam == 'K') viewer->camera.orbit(0.0, 5.0);
+		else if (wParam == 'A') viewer->camera.pan(-0.05, 0.0);
+		else if (wParam == 'D') viewer->camera.pan(0.05, 0.0);
+		else if (wParam == 'W') viewer->camera.pan(0.0, 0.05);
+		else if (wParam == 'S') viewer->camera.pan(0.0, -0.05);
+		else if (wParam == 'Q') viewer->camera.zoom(0.8);
+		else if (wParam == 'E') viewer->camera.zoom(1.25);
+		else if (wParam == 'H') MessageBoxW(window,
+			L"Space: pause/resume   Right: step   R: restart\n+/-: playback speed   F: frame current bodies\nI/J/K/L: orbit   W/A/S/D: pan   Q/E: zoom   Esc: quit\nBlue = dynamic; brown = static. Failed commands pause playback.",
+			L"Replay viewer controls", MB_OK | MB_ICONINFORMATION);
 		else if (wParam == VK_OEM_PLUS || wParam == VK_ADD)
 			viewer->playback.setSpeed((std::min)(8.0, viewer->playback.speed() * 2.0));
 		else if (wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT)
 			viewer->playback.setSpeed((std::max)(0.25, viewer->playback.speed() / 2.0));
-		viewer->previous = std::chrono::steady_clock::now(); updateTitle(window, *viewer); InvalidateRect(window, nullptr, FALSE); return 0;
+		if (wParam == VK_SPACE || wParam == VK_RIGHT || wParam == 'R' || wParam == 'H' ||
+			wParam == VK_OEM_PLUS || wParam == VK_ADD || wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT)
+			viewer->previous = std::chrono::steady_clock::now();
+		updateTitle(window, *viewer); InvalidateRect(window, nullptr, FALSE); return 0;
+	case WM_ERASEBKGND: return 1;
 	case WM_PAINT: {
 		PAINTSTRUCT paint{}; BeginPaint(window, &paint);
 		const bool ok = render(window, *viewer); EndPaint(window, &paint);
@@ -176,7 +249,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+int runViewer(HINSTANCE instance, int show)
 {
 	int argc = 0;
 	LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -187,9 +260,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 	}
 	const std::filesystem::path path(argv[1]); LocalFree(argv);
 	Log log; std::string error; Viewer viewer;
-	if (!readFile(path, log, error) || !viewer.playback.load(log)) {
+	if (!readFile(path, log, error)) {
 		const std::wstring message = L"Could not load or validate replay: " + std::wstring(error.begin(), error.end());
 		MessageBoxW(nullptr, message.c_str(), L"Replay viewer", MB_OK | MB_ICONERROR); return 1;
+	}
+	if (!viewer.playback.load(log)) {
+		MessageBoxW(nullptr, L"Could not replay the validated file in this environment.", L"Replay viewer", MB_OK | MB_ICONERROR); return 1;
 	}
 	WNDCLASSW wc{}; wc.style = CS_OWNDC; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
 	wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"PhysicsReplayViewer";
@@ -201,4 +277,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 	MSG message{}; int status = 0;
 	while ((status = GetMessageW(&message, nullptr, 0, 0)) > 0) { TranslateMessage(&message); DispatchMessageW(&message); }
 	return status < 0 ? 1 : static_cast<int>(message.wParam);
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+	try { return runViewer(instance, show); }
+	catch (const std::exception&) {
+		MessageBoxW(nullptr, L"Could not load or display the replay due to a system or resource error.",
+			L"Replay viewer", MB_OK | MB_ICONERROR);
+		return 1;
+	}
 }
