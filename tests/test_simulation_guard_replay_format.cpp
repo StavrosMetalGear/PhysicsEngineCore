@@ -3,6 +3,7 @@
 
 #include <iostream>
 #include <limits>
+#include <utility>
 
 using namespace simulation_replay;
 #define CHECK(condition, message) do { if (!(condition)) { std::cerr << "FAIL: " << message << '\n'; return 1; } } while (false)
@@ -26,7 +27,7 @@ int main()
 		"guard pause visible in playback");
 	GuardDetails details;
 	CHECK(inspectGuard(playback.event(), details) && details.outcome == "GUARD PAUSED" &&
-		details.chunkIds == "Chunk IDs: 2, 3" && details.interval == "Loaded X interval: [-2, 0.5]" &&
+		details.chunkIds == "Chunk IDs: 2, 3" && details.interval == "Host-declared X interval: [-2, 0.5]" &&
 		details.displacement == "Max displacement: 0.5", "guard details reflect current event");
 	Event noGuard; noGuard.action = Action::Step;
 	CHECK(!inspectGuard(&noGuard, details) && details.outcome == "GUARD PAUSED" && !inspectGuard(nullptr, details),
@@ -74,6 +75,25 @@ int main()
 		"invalid chunk mapping can validly record a guard pause");
 	bad = log; bad.events[3].guardOutcome = GuardOutcome::StepFailed;
 	CHECK(!replay(bad, sentinel), "step-failure outcome cannot be substituted for a guard pause");
+	bad = log; bad.events[5].guardOutcome = GuardOutcome::StepFailed;
+	const auto oldSize = sentinel.size(); const auto oldTick = sentinel.back().tick;
+	CHECK(!replay(bad, sentinel) && sentinel.size() == oldSize && sentinel.back().tick == oldTick,
+		"step-failure outcome cannot be substituted for a successful guard step");
+	std::string invalidBytes = bytes; const auto guardLine = invalidBytes.find("GUARD 0 2 3");
+	CHECK(guardLine != std::string::npos, "locate guard decision");
+	const auto guardEnd = invalidBytes.find('\n', guardLine);
+	CHECK(guardEnd != std::string::npos, "locate guard outcome");
+	invalidBytes[guardEnd - 1] = '2';
+	CHECK(!read(invalidBytes, out) && out.configuration.capacity == 123,
+		"falsely encoded step failure rejected without replacing output");
+	bad = log; std::swap(bad.events[3], bad.events[5]);
+	CHECK(!replay(bad, sentinel) && sentinel.size() == oldSize && sentinel.back().tick == oldTick,
+		"reordered same-tick guard decisions rejected");
+	bad = log; bad.events[3].chunkIds = {2, 999};
+	CHECK(replay(bad, frames) && frames[3].tick == 0, "stale mapping can be recorded as a pause");
+	Event badInspection = pause; badInspection.guardOutcome = static_cast<GuardOutcome>(42);
+	details.outcome = "unchanged";
+	CHECK(!inspectGuard(&badInspection, details) && details.outcome == "unchanged", "invalid inspection preserves output");
 	std::cout << "Guard replay format checks passed.\n";
 	return 0;
 }

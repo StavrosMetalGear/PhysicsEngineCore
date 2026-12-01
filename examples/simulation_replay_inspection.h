@@ -31,7 +31,7 @@ inline bool inspectGuard(const Event* event, GuardDetails& output)
 	result.chunkIds = "Chunk IDs: " + std::to_string(event->chunkIds[0]) + ", " + std::to_string(event->chunkIds[1]);
 	std::ostringstream out;
 	out.imbue(std::locale::classic()); out << std::setprecision(std::numeric_limits<float>::max_digits10);
-	out << "Loaded X interval: [" << event->vector[0] << ", " << event->vector[1] << ']';
+	out << "Host-declared X interval: [" << event->vector[0] << ", " << event->vector[1] << ']';
 	result.interval = out.str();
 	out.str(""); out.clear();
 	out << "Max displacement: " << event->vector[2];
