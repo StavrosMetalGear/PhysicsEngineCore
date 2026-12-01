@@ -62,7 +62,7 @@ int main()
 	};
 	CHECK(rejected(bytes.substr(0, bytes.size() / 2)), "truncated file rejected");
 	std::string corrupt = bytes; corrupt[0] = 'X'; CHECK(rejected(corrupt), "corrupt file rejected");
-	corrupt = bytes; corrupt.replace(corrupt.find("PEC_REPLAY 1"), 12, "PEC_REPLAY 2");
+	corrupt = bytes; corrupt.replace(corrupt.find("PEC_REPLAY 1"), 12, "PEC_REPLAY 3");
 	CHECK(rejected(corrupt), "unknown version rejected");
 	corrupt = bytes; const auto tick = corrupt.find("STEP 0 1"); CHECK(tick != std::string::npos, "step located");
 	corrupt.replace(tick, 8, "STEP 1 1"); CHECK(rejected(corrupt), "wrong ordering rejected");

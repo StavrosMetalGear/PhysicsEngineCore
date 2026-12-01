@@ -61,7 +61,7 @@ int main()
 		} else CHECK(out.configuration.capacity == 123, "truncation preserves output");
 	}
 	auto reject = [&](std::string text) { Log out = sentinel; return !read(text, out) && out.configuration.capacity == 123; };
-	std::string corrupt = bytes; corrupt.replace(corrupt.find("PEC_REPLAY 1"), 12, "PEC_REPLAY 2");
+	std::string corrupt = bytes; corrupt.replace(corrupt.find("PEC_REPLAY 1"), 12, "PEC_REPLAY 3");
 	CHECK(reject(corrupt), "unsupported version");
 	CHECK(reject(bytes + "unexpected"), "trailing garbage");
 	corrupt = bytes; const auto pos = corrupt.find("40000000"); CHECK(pos != std::string::npos, "float token found");

@@ -75,6 +75,19 @@ int main()
 		"separated approaching bodies allowed");
 	CHECK(guardedStep(boundary, boundaryChunk, -5.0f, 5.0f, 0.5f) == Result::Paused && boundary.stepCount() == 1,
 		"touching swept intervals rejected");
+	SimulationWorld roundingWorld(4, 0.5f, {}); Chunk roundingChunk = makeChunk();
+	const BodyId p = roundingWorld.addSphere({{0.0f, 3.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.5f});
+	const BodyId q = roundingWorld.addSphere({{-3.0f, 3.0f, 0.0f}, {}, 0.25f});
+	CHECK(p && q && load(roundingWorld, roundingChunk) &&
+		guardedStep(roundingWorld, roundingChunk, -5.0f, 1.0f, 1.0f) == Result::Paused &&
+		roundingWorld.stepCount() == 0, "exact boundary rejected");
+	CHECK(guardedStep(roundingWorld, roundingChunk, -5.0f, std::nextafter(1.0f, 2.0f), 1.0f) == Result::Stepped,
+		"one float of boundary clearance accepted");
+	CHECK(roundingWorld.setSpherePosition(q, {2.0f, 3.0f, 0.0f}) &&
+		guardedStep(roundingWorld, roundingChunk, -5.0f, 3.0f, 1.0f) == Result::Stepped &&
+		roundingWorld.setSpherePosition(q, {1.75f, 3.0f, 0.0f}) &&
+		guardedStep(roundingWorld, roundingChunk, -5.0f, 3.0f, 1.0f) == Result::Paused,
+		"potential contact is checked again after host mutation");
 	std::cout << "Multi-body streaming guard checks passed.\n";
 	return 0;
 }

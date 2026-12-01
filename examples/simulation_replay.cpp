@@ -1,4 +1,5 @@
 #include "simulation_replay.h"
+#include "simulation_multi_chunk_guard.h"
 
 #include <charconv>
 #include <cmath>
@@ -36,6 +37,9 @@ bool validEvent(const Event& e)
 			std::isfinite(e.body.mass);
 	case Action::Remove: case Action::Step: return true;
 	case Action::Velocity: return finite(e.vector);
+	case Action::Guard:
+		return finite(e.vector) && (e.guardOutcome == GuardOutcome::Paused || e.guardOutcome == GuardOutcome::Stepped ||
+			e.guardOutcome == GuardOutcome::StepFailed);
 	}
 	return false;
 }
@@ -43,7 +47,7 @@ bool validEvent(const Event& e)
 bool run(const Log& log, std::vector<Frame>& frames)
 {
 	if (!std::numeric_limits<float>::is_iec559 || sizeof(float) != sizeof(std::uint32_t) ||
-		!validConfig(log.configuration) || log.events.size() > maxEvents) return false;
+		!validConfig(log.configuration) || (log.version != 1 && log.version != 2) || log.events.size() > maxEvents) return false;
 	const auto& c = log.configuration;
 	if (c.capacity != 0 && log.events.size() > 1000000 / c.capacity) return false;
 	SimulationWorld world(c.capacity, c.fixedStepSeconds, c.gravity, c.contactIterations, c.restitution, c.bounceThreshold);
@@ -61,6 +65,15 @@ bool run(const Log& log, std::vector<Frame>& frames)
 		case Action::Remove: success = world.removeSphere(e.id); if (success != e.success) return false; break;
 		case Action::Velocity: success = world.setSphereVelocity(e.id, e.vector); if (success != e.success) return false; break;
 		case Action::Step: success = world.step(); if (success != e.success) return false; break;
+		case Action::Guard: {
+			if (log.version != 2) return false;
+			simulation_chunks::Chunk chunk{}; chunk.owner = &world; chunk.ids = e.chunkIds;
+			const auto result = simulation_multi_chunk_guard::guardedStep(world, chunk, e.vector[0], e.vector[1], e.vector[2]);
+			const auto expected = e.guardOutcome == GuardOutcome::Paused ? simulation_multi_chunk_guard::Result::Paused :
+				(e.guardOutcome == GuardOutcome::Stepped ? simulation_multi_chunk_guard::Result::Stepped : simulation_multi_chunk_guard::Result::StepFailed);
+			if (result != expected) return false;
+			break;
+		}
 		}
 		Frame frame;
 		frame.tick = world.stepCount();
@@ -141,7 +154,7 @@ bool write(const Log& log, std::string& output)
 	std::ostringstream out;
 	out.imbue(std::locale::classic());
 	const auto& c = log.configuration;
-	out << "PEC_REPLAY 1\nCONFIG " << c.capacity << ' '; putFloat(out, c.fixedStepSeconds);
+	out << "PEC_REPLAY " << log.version << "\nCONFIG " << c.capacity << ' '; putFloat(out, c.fixedStepSeconds);
 	putVector(out, c.gravity);
 	out << ' ' << c.contactIterations << ' '; putFloat(out, c.restitution); out << ' '; putFloat(out, c.bounceThreshold);
 	out << "\nEVENTS " << log.events.size() << '\n';
@@ -153,6 +166,9 @@ bool write(const Log& log, std::string& output)
 		case Action::Remove: out << "REMOVE " << e.tick << ' ' << e.id << ' ' << e.success; break;
 		case Action::Velocity: out << "VELOCITY " << e.tick << ' ' << e.id; putVector(out, e.vector); out << ' ' << e.success; break;
 		case Action::Step: out << "STEP " << e.tick << ' ' << e.success; break;
+		case Action::Guard:
+			out << "GUARD " << e.tick << ' ' << e.chunkIds[0] << ' ' << e.chunkIds[1];
+			putVector(out, e.vector); out << ' ' << static_cast<unsigned int>(e.guardOutcome); break;
 		}
 		out << '\n';
 		if (!out || out.tellp() > static_cast<std::streamoff>(maxBytes)) return false;
@@ -173,11 +189,12 @@ bool read(const std::string& input, Log& output)
 	Log result;
 	auto& c = result.configuration;
 	std::size_t count = 0;
-	if (!token(in, name) || name != "PEC_REPLAY" || !number(in, version) || version != 1 ||
+	if (!token(in, name) || name != "PEC_REPLAY" || !number(in, version) || (version != 1 && version != 2) ||
 		!token(in, name) || name != "CONFIG" || !number(in, c.capacity) || !getFloat(in, c.fixedStepSeconds) ||
 		!vector(in, c.gravity) || !number(in, c.contactIterations) || !getFloat(in, c.restitution) ||
 		!getFloat(in, c.bounceThreshold) || !validConfig(c) || !token(in, name) || name != "EVENTS" ||
 		!number(in, count) || count > maxEvents) return false;
+	result.version = version;
 	result.events.reserve(count);
 	for (std::size_t i = 0; i < count; ++i) {
 		Event e;
@@ -195,6 +212,12 @@ bool read(const std::string& input, Log& output)
 		} else if (name == "STEP") {
 			e.action = Action::Step;
 			if (!boolean(in, e.success)) return false;
+		} else if (name == "GUARD" && version == 2) {
+			e.action = Action::Guard;
+			unsigned int outcome = 0;
+			if (!number(in, e.chunkIds[0]) || !number(in, e.chunkIds[1]) || !vector(in, e.vector) ||
+				!number(in, outcome) || outcome > 2) return false;
+			e.guardOutcome = static_cast<GuardOutcome>(outcome);
 		} else return false;
 		result.events.push_back(e);
 	}

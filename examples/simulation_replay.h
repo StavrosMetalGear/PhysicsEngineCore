@@ -14,7 +14,8 @@ constexpr std::size_t maxBytes = 1024 * 1024;
 constexpr std::size_t maxEvents = 10000;
 constexpr std::size_t maxBodies = 4096;
 
-enum class Action { Add, Remove, Velocity, Step };
+enum class Action { Add, Remove, Velocity, Step, Guard };
+enum class GuardOutcome { Paused, Stepped, StepFailed };
 struct Event {
 	Action action = Action::Step;
 	std::uint64_t tick = 0;
@@ -22,10 +23,13 @@ struct Event {
 	SphereBody body{};
 	std::array<float, 3> vector{};
 	bool success = false;
+	std::array<BodyId, 2> chunkIds{};
+	GuardOutcome guardOutcome = GuardOutcome::Paused;
 };
 struct Log {
 	WorldConfiguration configuration{};
 	std::vector<Event> events;
+	unsigned int version = 1;
 };
 struct Frame {
 	std::uint64_t tick = 0;

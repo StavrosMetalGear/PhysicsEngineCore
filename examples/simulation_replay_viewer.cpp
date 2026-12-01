@@ -119,6 +119,7 @@ const wchar_t* actionName(Action action)
 	case Action::Remove: return L"REMOVE";
 	case Action::Velocity: return L"VELOCITY";
 	case Action::Step: return L"STEP";
+	case Action::Guard: return L"GUARD";
 	}
 	return L"?";
 }
@@ -130,10 +131,13 @@ std::string statusText(const Viewer& viewer)
 	std::string title = "Event " + std::to_string(viewer.playback.position()) + "/" +
 		std::to_string(viewer.playback.count()) + " | Tick " + std::to_string(frame ? frame->tick : 0);
 	if (event) {
-		const bool success = event->action == Action::Add ? event->id != invalidBodyId : event->success;
+		const bool success = event->action == Action::Guard ? event->guardOutcome == GuardOutcome::Stepped :
+			(event->action == Action::Add ? event->id != invalidBodyId : event->success);
 		const wchar_t* name = actionName(event->action);
 		title += " | "; while (*name) title += static_cast<char>(*name++);
-		title += success ? " OK" : " FAILED";
+		if (event->action == Action::Guard && event->guardOutcome == GuardOutcome::Paused) title += " PAUSED";
+		else if (event->action == Action::Guard && event->guardOutcome == GuardOutcome::StepFailed) title += " STEP FAILED";
+		else title += success ? " OK" : " FAILED";
 	}
 	else title += " | BEFORE FIRST EVENT";
 	title += viewer.playback.paused() ? " | PAUSED" : " | PLAYING";
@@ -191,7 +195,8 @@ bool render(HWND window, Viewer& viewer)
 	glColor3f(0.08f, 0.08f, 0.08f); glBegin(GL_QUADS);
 	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 108); glVertex2i(0, height - 108); glEnd();
 	const Event* event = viewer.playback.event();
-	const bool failed = event && (event->action == Action::Add ? event->id == invalidBodyId : !event->success);
+	const bool failed = event && (event->action == Action::Guard ? event->guardOutcome != GuardOutcome::Stepped :
+		(event->action == Action::Add ? event->id == invalidBodyId : !event->success));
 	if (failed) glColor3f(1.0f, 0.4f, 0.35f); else glColor3f(1.0f, 1.0f, 1.0f);
 	drawText(viewer, 10, height - 23, statusText(viewer));
 	glColor3f(1.0f, 1.0f, 1.0f);

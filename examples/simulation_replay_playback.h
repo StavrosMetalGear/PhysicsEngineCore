@@ -47,7 +47,9 @@ public:
 			elapsed_ = (std::min)(elapsed_ - 0.5, 0.5);
 			++position_;
 			const Event& current = log_.events[position_ - 1];
-			if (current.action == Action::Add ? current.id == invalidBodyId : !current.success) { paused_ = true; elapsed_ = 0.0; }
+			const bool pause = current.action == Action::Guard ? current.guardOutcome != GuardOutcome::Stepped :
+				(current.action == Action::Add ? current.id == invalidBodyId : !current.success);
+			if (pause) { paused_ = true; elapsed_ = 0.0; }
 		}
 		if (position_ == frames_.size()) { paused_ = true; elapsed_ = 0.0; }
 	}
