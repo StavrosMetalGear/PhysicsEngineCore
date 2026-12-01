@@ -27,6 +27,17 @@ int main()
 	const AABB pointBox{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 
 	CHECK(box.intersects(touchingBox), "AABB touching boundary");
+	const std::array<float, 3> zeroTranslation{{0.0f, 0.0f, 0.0f}};
+	CHECK(touchingBox.intersects(box), "reverse AABB touching boundary");
+	CHECK(computeMTV(box, touchingBox) == zeroTranslation &&
+		  computeMTV(touchingBox, box) == zeroTranslation,
+		  "touching AABBs require no translation in either order");
+	const AABB overlappingBox{{0.5f, -1.0f, -1.0f}, {1.5f, 1.0f, 1.0f}};
+	const std::array<float, 3> leftTranslation{{-0.5f, 0.0f, 0.0f}};
+	const std::array<float, 3> rightTranslation{{0.5f, 0.0f, 0.0f}};
+	CHECK(computeMTV(box, overlappingBox) == leftTranslation &&
+		  computeMTV(overlappingBox, box) == rightTranslation,
+		  "overlapping AABBs require opposite translations");
 	CHECK(box.intersects(negativeBox), "AABB negative-coordinate overlap");
 	CHECK(!box.intersects(separatedBox), "AABB separated on one axis");
 	CHECK(box.intersects(pointBox), "degenerate point AABB inside box");
