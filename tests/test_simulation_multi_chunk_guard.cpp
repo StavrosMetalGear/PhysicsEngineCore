@@ -88,6 +88,18 @@ int main()
 		roundingWorld.setSpherePosition(q, {1.75f, 3.0f, 0.0f}) &&
 		guardedStep(roundingWorld, roundingChunk, -5.0f, 3.0f, 1.0f) == Result::Paused,
 		"potential contact is checked again after host mutation");
+	std::array<SphereSnapshot, 4> frozen{}, observed{}; std::size_t frozenCount = 0, observedCount = 0;
+	CHECK(roundingWorld.copySpheres(frozen.data(), frozen.size(), frozenCount), "capture before invalid mappings");
+	const auto originalIds = roundingChunk.ids;
+	roundingChunk.ids[1] = roundingChunk.ids[0];
+	CHECK(guardedStep(roundingWorld, roundingChunk, -5.0f, 3.0f, 1.0f) == Result::Paused, "duplicate mapping rejected");
+	roundingChunk.ids = {originalIds[0], q};
+	CHECK(guardedStep(roundingWorld, roundingChunk, -5.0f, 3.0f, 1.0f) == Result::Paused, "dynamic chunk id rejected");
+	roundingChunk.ids = originalIds;
+	CHECK(roundingWorld.copySpheres(observed.data(), observed.size(), observedCount) && observedCount == frozenCount &&
+		roundingWorld.stepCount() == 2, "rejected mappings preserve tick and count");
+	for (std::size_t i = 0; i < frozenCount; ++i)
+		CHECK(frozen[i].id == observed[i].id && same(frozen[i].body, observed[i].body), "rejected mapping preserves all bodies");
 	std::cout << "Multi-body streaming guard checks passed.\n";
 	return 0;
 }

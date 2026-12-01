@@ -2,6 +2,7 @@
 #include "simulation_replay_playback.h"
 #include "simulation_replay_camera.h"
 #include "simulation_replay_selection.h"
+#include "simulation_replay_inspection.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -193,7 +194,7 @@ bool render(HWND window, Viewer& viewer)
 	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, width, 0, height, -1, 1);
 	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
 	glColor3f(0.08f, 0.08f, 0.08f); glBegin(GL_QUADS);
-	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 108); glVertex2i(0, height - 108); glEnd();
+	glVertex2i(0, height); glVertex2i(width, height); glVertex2i(width, height - 183); glVertex2i(0, height - 183); glEnd();
 	const Event* event = viewer.playback.event();
 	const bool failed = event && (event->action == Action::Guard ? event->guardOutcome != GuardOutcome::Stepped :
 		(event->action == Action::Add ? event->id == invalidBodyId : !event->success));
@@ -204,6 +205,12 @@ bool render(HWND window, Viewer& viewer)
 	const SphereSnapshot* selected = viewer.selection.selected(viewer.playback.frame());
 	drawText(viewer, 10, height - 73, bodyText(selected));
 	drawText(viewer, 10, height - 98, bodyDetails(selected));
+	GuardDetails guardDetails;
+	if (inspectGuard(event, guardDetails)) {
+		drawText(viewer, 10, height - 123, guardDetails.outcome + " | " + guardDetails.chunkIds);
+		drawText(viewer, 10, height - 148, guardDetails.interval);
+		drawText(viewer, 10, height - 173, guardDetails.displacement);
+	}
 	glEnable(GL_DEPTH_TEST); glEnable(GL_LIGHTING);
 	return SwapBuffers(viewer.dc) != FALSE;
 }

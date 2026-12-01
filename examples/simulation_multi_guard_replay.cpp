@@ -2,7 +2,35 @@
 #include "simulation_replay_file.h"
 
 #include <iostream>
+#include <cstring>
 #include <utility>
+
+static bool sameFloat(float a, float b)
+{
+	return std::memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+static bool sameVector(const std::array<float, 3>& a, const std::array<float, 3>& b)
+{
+	for (std::size_t i = 0; i < a.size(); ++i) if (!sameFloat(a[i], b[i])) return false;
+	return true;
+}
+
+static bool sameEvent(const simulation_replay::Event& a, const simulation_replay::Event& b)
+{
+	using namespace simulation_replay;
+	if (a.action != b.action || a.tick != b.tick) return false;
+	switch (a.action) {
+	case Action::Add:
+		return a.id == b.id && sameVector(a.body.position, b.body.position) && sameVector(a.body.velocity, b.body.velocity) &&
+			sameFloat(a.body.radius, b.body.radius) && a.body.isStatic == b.body.isStatic && sameFloat(a.body.mass, b.body.mass);
+	case Action::Remove: return a.id == b.id && a.success == b.success;
+	case Action::Velocity: return a.id == b.id && a.success == b.success && sameVector(a.vector, b.vector);
+	case Action::Step: return a.success == b.success;
+	case Action::Guard: return a.chunkIds == b.chunkIds && sameVector(a.vector, b.vector) && a.guardOutcome == b.guardOutcome;
+	}
+	return false;
+}
 
 int main(int argc, char** argv)
 {
@@ -43,10 +71,10 @@ int main(int argc, char** argv)
 			(result == Result::Stepped ? replay::GuardOutcome::Stepped : replay::GuardOutcome::StepFailed);
 		log.events.push_back(event); return capture();
 	};
-	if (!guard(4.0f, Result::Stepped)) return 1;
+	if (!guard(4.0f, Result::Stepped) || !guard(4.0f, Result::Stepped)) return 1;
 	std::array<SphereSnapshot, 8> before{}, after{}; std::size_t beforeCount = 0, afterCount = 0;
 	if (!world.copySpheres(before.data(), before.size(), beforeCount) ||
-		!guard(3.5f, Result::Paused) || world.stepCount() != 1 ||
+		!guard(3.5f, Result::Paused) || world.stepCount() != 2 ||
 		!world.copySpheres(after.data(), after.size(), afterCount) || beforeCount != afterCount) return 1;
 	for (std::size_t i = 0; i < beforeCount; ++i)
 		if (before[i].id != after[i].id || before[i].body.position != after[i].body.position ||
@@ -60,8 +88,8 @@ int main(int argc, char** argv)
 	chunk.ids = {6, 7};
 	if (!guard(6.0f, Result::Stepped) || !guard(6.0f, Result::Stepped)) return 1;
 	SphereBody finalA{}, finalB{};
-	if (!world.getSphere(1, finalA) || !world.getSphere(2, finalB) || finalA.position[0] != 0.75f ||
-		finalB.position[0] != 3.375f || world.stepCount() != 3) return 1;
+	if (!world.getSphere(1, finalA) || !world.getSphere(2, finalB) || finalA.position[0] != 1.0f ||
+		finalB.position[0] != 3.5f || world.stepCount() != 4) return 1;
 	std::string bytes, error; replay::Log decoded; std::vector<replay::Frame> frames;
 	if (argc == 2) {
 		if (!replay::writeNewFile(argv[1], log, error) || !replay::readFile(argv[1], decoded, error)) {
@@ -69,20 +97,26 @@ int main(int argc, char** argv)
 		}
 	} else if (!replay::write(log, bytes) || !replay::read(bytes, decoded)) return 1;
 	if (!replay::replay(decoded, frames) || frames.size() != recorded.size()) return 1;
-	if (decoded.events.size() != 15 || decoded.events[4].action != replay::Action::Guard ||
-		decoded.events[5].tick != 1 || decoded.events[5].guardOutcome != replay::GuardOutcome::Paused ||
-		decoded.events[7].action != replay::Action::Add || decoded.events[7].id != invalidBodyId ||
-		decoded.events[8].action != replay::Action::Remove || decoded.events[8].id != 5 ||
-		decoded.events[9].id != 6 || decoded.events[13].tick != 1) return 1;
-	replay::Log incorrect = decoded; incorrect.events[7].id = 5;
+	if (decoded.version != log.version || decoded.configuration.capacity != config.capacity ||
+		!sameFloat(decoded.configuration.fixedStepSeconds, config.fixedStepSeconds) ||
+		!sameVector(decoded.configuration.gravity, config.gravity) || decoded.configuration.contactIterations != config.contactIterations ||
+		!sameFloat(decoded.configuration.restitution, config.restitution) ||
+		!sameFloat(decoded.configuration.bounceThreshold, config.bounceThreshold) ||
+		decoded.events.size() != log.events.size() || decoded.events.size() != 16 ||
+		decoded.events[6].tick != 2 || decoded.events[6].guardOutcome != replay::GuardOutcome::Paused ||
+		decoded.events[8].action != replay::Action::Add || decoded.events[8].id != invalidBodyId ||
+		decoded.events[9].action != replay::Action::Remove || decoded.events[9].id != 5 ||
+		decoded.events[10].id != 6 || decoded.events[14].tick != 2) return 1;
+	for (std::size_t i = 0; i < log.events.size(); ++i) if (!sameEvent(log.events[i], decoded.events[i])) return 1;
+	replay::Log incorrect = decoded; incorrect.events[8].id = 5;
 	std::vector<replay::Frame> unchanged(1); unchanged[0].tick = 123;
 	if (replay::replay(incorrect, unchanged) || unchanged.size() != 1 || unchanged[0].tick != 123) return 1;
 	for (std::size_t i = 0; i < frames.size(); ++i) {
 		if (frames[i].tick != recorded[i].tick || frames[i].bodies.size() != recorded[i].bodies.size()) return 1;
 		for (std::size_t j = 0; j < frames[i].bodies.size(); ++j) {
 			const auto& x = frames[i].bodies[j]; const auto& y = recorded[i].bodies[j];
-			if (x.id != y.id || x.body.position != y.body.position || x.body.velocity != y.body.velocity ||
-				x.body.radius != y.body.radius || x.body.mass != y.body.mass || x.body.isStatic != y.body.isStatic) return 1;
+			if (x.id != y.id || !sameVector(x.body.position, y.body.position) || !sameVector(x.body.velocity, y.body.velocity) ||
+				!sameFloat(x.body.radius, y.body.radius) || !sameFloat(x.body.mass, y.body.mass) || x.body.isStatic != y.body.isStatic) return 1;
 		}
 	}
 	std::cout << "Guard pause, failed staged ADD and recovery recorded in version-2 replay.\n";

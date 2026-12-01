@@ -1,6 +1,8 @@
 #include "examples/simulation_replay_playback.h"
+#include "examples/simulation_replay_inspection.h"
 
 #include <iostream>
+#include <limits>
 
 using namespace simulation_replay;
 #define CHECK(condition, message) do { if (!(condition)) { std::cerr << "FAIL: " << message << '\n'; return 1; } } while (false)
@@ -22,6 +24,15 @@ int main()
 	playback.setPaused(false); for (int i = 0; i < 4; ++i) playback.advance(0.25);
 	CHECK(playback.position() == 4 && playback.paused() && playback.event()->guardOutcome == GuardOutcome::Paused,
 		"guard pause visible in playback");
+	GuardDetails details;
+	CHECK(inspectGuard(playback.event(), details) && details.outcome == "GUARD PAUSED" &&
+		details.chunkIds == "Chunk IDs: 2, 3" && details.interval == "Loaded X interval: [-2, 0.5]" &&
+		details.displacement == "Max displacement: 0.5", "guard details reflect current event");
+	Event noGuard; noGuard.action = Action::Step;
+	CHECK(!inspectGuard(&noGuard, details) && details.outcome == "GUARD PAUSED" && !inspectGuard(nullptr, details),
+		"non-guard inspection preserves output");
+	Event stepFailure = pause; stepFailure.guardOutcome = GuardOutcome::StepFailed;
+	CHECK(inspectGuard(&stepFailure, details) && details.outcome == "GUARD STEP FAILED", "step failure distinguished");
 	playback.setPaused(false); playback.advance(0.25);
 	CHECK(playback.position() == 5 && playback.paused(), "failed add visible");
 	playback.setPaused(false); playback.advance(0.25);
@@ -44,6 +55,25 @@ int main()
 	CHECK(!read(corrupt, out) && out.configuration.capacity == 123, "truncated input preserves output");
 	corrupt = bytes; corrupt.replace(corrupt.find("PEC_REPLAY 2"), 12, "PEC_REPLAY 1");
 	CHECK(!read(corrupt, out), "version 1 guard syntax rejected");
+	bad = log; bad.events[3].chunkIds = {2, 2}; bad.events[3].guardOutcome = GuardOutcome::Stepped;
+	CHECK(!replay(bad, sentinel), "duplicate chunk ids reject expected step");
+	bad = log; bad.events[3].chunkIds = {2, 999}; bad.events[3].guardOutcome = GuardOutcome::Stepped;
+	CHECK(!replay(bad, sentinel), "stale chunk id rejects expected step");
+	bad = log; bad.events[3].guardOutcome = static_cast<GuardOutcome>(3);
+	CHECK(!write(bad, untouched) && untouched == "sentinel", "invalid outcome enum rejected");
+	bad = log; bad.events[3].vector[0] = std::numeric_limits<float>::infinity();
+	CHECK(!replay(bad, sentinel), "non-finite policy input rejected");
+	corrupt = bytes; const auto newline = corrupt.find('\n', pos); CHECK(newline != std::string::npos, "guard line end");
+	corrupt.replace(newline - 1, 1, "3");
+	CHECK(!read(corrupt, out) && out.configuration.capacity == 123, "invalid encoded outcome rejected");
+	corrupt = bytes; const auto floatPos = corrupt.find("c0000000", pos); CHECK(floatPos != std::string::npos, "policy float located");
+	corrupt.replace(floatPos, 8, "7f800000"); CHECK(!read(corrupt, out), "non-finite encoded input rejected");
+	Log invalidMapping = log; invalidMapping.events.resize(4);
+	invalidMapping.events[3].chunkIds = {2, 2};
+	CHECK(replay(invalidMapping, sentinel) && sentinel.back().tick == 0,
+		"invalid chunk mapping can validly record a guard pause");
+	bad = log; bad.events[3].guardOutcome = GuardOutcome::StepFailed;
+	CHECK(!replay(bad, sentinel), "step-failure outcome cannot be substituted for a guard pause");
 	std::cout << "Guard replay format checks passed.\n";
 	return 0;
 }
