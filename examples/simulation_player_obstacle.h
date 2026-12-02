@@ -2,6 +2,8 @@
 
 #include "simulation_player_recording.h"
 
+#include <array>
+
 namespace simulation_player {
 
 using namespace physics::experimental;
@@ -44,5 +46,28 @@ inline ObstacleResult toggleObstacle(SimulationWorld& world, Obstacle& obstacle,
 	obstacle.id = event.id;
 	return ObstacleResult::Restored;
 }
+
+class ObstacleSelection {
+public:
+	explicit ObstacleSelection(std::array<Obstacle, 2> obstacles) : obstacles_(obstacles) {}
+	bool select(std::size_t index)
+	{
+		if (index >= obstacles_.size()) return false;
+		selected_ = index;
+		return true;
+	}
+	std::size_t selectedIndex() const { return selected_; }
+	const Obstacle& selected() const { return obstacles_[selected_]; }
+	Obstacle& at(std::size_t index) { return obstacles_.at(index); }
+	const Obstacle& at(std::size_t index) const { return obstacles_.at(index); }
+	ObstacleResult toggle(SimulationWorld& world, Recording& recording)
+	{
+		return toggleObstacle(world, obstacles_[selected_], recording);
+	}
+
+private:
+	std::array<Obstacle, 2> obstacles_;
+	std::size_t selected_ = 0;
+};
 
 }

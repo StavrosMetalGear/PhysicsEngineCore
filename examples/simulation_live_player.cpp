@@ -14,6 +14,7 @@
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using namespace physics::experimental;
@@ -25,7 +26,11 @@ struct Demo {
 	SimulationWorld world{3, fixedStep, {0.0f, -9.81f, 0.0f}, 4};
 	simulation_player::Recording recording{world.configuration()};
 	BodyId player = invalidBodyId;
-	simulation_player::Obstacle obstacle{&world, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, invalidBodyId};
+	simulation_player::ObstacleSelection obstacles{{{
+		{&world, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, invalidBodyId},
+		{&world, {{3.0f, 1.0f, 0.0f}, {}, 1.0f, true}, invalidBodyId}
+	}}};
+	const wchar_t* feedback = L"ready";
 	std::filesystem::path path;
 	HDC dc = nullptr;
 	HGLRC context = nullptr;
@@ -100,13 +105,28 @@ bool render(HWND window, Demo& demo)
 		}
 		glEnd();
 	}
+	const auto& selected = demo.obstacles.selected().authored;
+	glColor3f(1.0f, 0.9f, 0.0f);
+	glLineWidth(3.0f);
+	glBegin(GL_LINE_LOOP);
+	for (int j = 0; j < 48; ++j) {
+		const double angle = 2.0 * pi * j / 48;
+		glVertex3f(selected.position[0] + (selected.radius + 0.25f) * static_cast<float>(std::cos(angle)), 3.0f,
+			selected.position[2] + (selected.radius + 0.25f) * static_cast<float>(std::sin(angle)));
+	}
+	glEnd();
+	glLineWidth(1.0f);
 	return SwapBuffers(demo.dc) != FALSE;
 }
 
 void title(HWND window, const Demo& demo)
 {
-	SetWindowTextW(window, demo.full ? L"Player demo - recording full; Esc saves and quits" :
-		(demo.paused ? L"Player demo PAUSED - O obstacle, P resumes, Esc quits" : L"Player demo - WASD move, O obstacle, P pause, Esc quit"));
+	std::wstring text = L"Player demo | obstacle " + std::to_wstring(demo.obstacles.selectedIndex() + 1);
+	text += demo.obstacles.selected().id == invalidBodyId ? L" absent | " : L" present | ";
+	text += demo.full ? L"recording full" : (demo.paused ? L"paused" : L"running");
+	text += L" | "; text += demo.feedback;
+	text += L" | 1/2 select, O toggle, P pause, WASD, Esc";
+	SetWindowTextW(window, text.c_str());
 }
 
 bool update(HWND window, Demo& demo)
@@ -155,16 +175,27 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		demo->failed = true; MessageBoxW(window, L"Update or recording failed; closing.", L"Player demo", MB_OK | MB_ICONERROR); DestroyWindow(window); return 0;
 	case WM_KEYDOWN:
 		if (wParam == VK_ESCAPE) DestroyWindow(window);
+		else if ((wParam == '1' || wParam == '2') && !(lParam & (static_cast<LPARAM>(1) << 30))) {
+			demo->obstacles.select(static_cast<std::size_t>(wParam - '1'));
+			demo->feedback = L"selected"; title(window, *demo); InvalidateRect(window, nullptr, FALSE);
+		}
 		else if (wParam == 'P' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
 			demo->paused = !demo->paused; demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now(); title(window, *demo);
 		}
 		else if (wParam == 'O' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
 			try {
-				const auto result = simulation_player::toggleObstacle(demo->world, demo->obstacle, demo->recording);
+				const auto result = demo->obstacles.toggle(demo->world, demo->recording);
 				if (!demo->recording.good()) throw std::runtime_error("recording failed");
-				if (result == simulation_player::ObstacleResult::RecordingFull) { demo->full = true; title(window, *demo); }
-				else if (result != simulation_player::ObstacleResult::Removed && result != simulation_player::ObstacleResult::Restored)
-					MessageBoxW(window, L"Obstacle transition blocked or failed. Move clear or check the world and retry.", L"Player demo", MB_OK | MB_ICONWARNING);
+				switch (result) {
+				case simulation_player::ObstacleResult::Removed: demo->feedback = L"removed"; break;
+				case simulation_player::ObstacleResult::Restored: demo->feedback = L"restored"; break;
+				case simulation_player::ObstacleResult::Blocked: demo->feedback = L"blocked: move clear"; break;
+				case simulation_player::ObstacleResult::Stale: demo->feedback = L"stale mapping"; break;
+				case simulation_player::ObstacleResult::WrongWorld: demo->feedback = L"wrong world"; break;
+				case simulation_player::ObstacleResult::RecordingFull: demo->feedback = L"recording full"; demo->full = true; break;
+				case simulation_player::ObstacleResult::CommandFailed: demo->feedback = L"world command failed"; break;
+				}
+				title(window, *demo);
 				InvalidateRect(window, nullptr, FALSE);
 			} catch (const std::exception&) {
 				demo->failed = true; MessageBoxW(window, L"Obstacle recording failed; closing.", L"Player demo", MB_OK | MB_ICONERROR); DestroyWindow(window);
@@ -189,17 +220,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		if (!argv) return 1;
 		if (argc > 2) { LocalFree(argv); MessageBoxW(nullptr, L"Usage: simulation_live_player [new replay path]", L"Player demo", MB_OK); return 1; }
 		Demo demo; if (argc == 2) demo.path = argv[1]; LocalFree(argv);
-		BodyId obstacle2;
 		if (!add(demo, {{0.0f, 0.5f, 2.0f}, {}, 0.5f}, demo.player) ||
-			!add(demo, demo.obstacle.authored, demo.obstacle.id) ||
-			!add(demo, {{3.0f, 1.0f, 0.0f}, {}, 1.0f, true}, obstacle2)) return 1;
+			!add(demo, demo.obstacles.at(0).authored, demo.obstacles.at(0).id) ||
+			!add(demo, demo.obstacles.at(1).authored, demo.obstacles.at(1).id)) return 1;
 		WNDCLASSW wc{}; wc.style = CS_OWNDC; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
 		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"PhysicsEngineCoreLivePlayer";
 		if (!RegisterClassW(&wc)) return 1;
-		HWND window = CreateWindowExW(0, wc.lpszClassName, L"Player demo - WASD move, O obstacle, P pause, Esc quit",
+		HWND window = CreateWindowExW(0, wc.lpszClassName, L"Player demo",
 			WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700, nullptr, nullptr, instance, &demo);
 		if (!window) return 1;
-		ShowWindow(window, showCommand); UpdateWindow(window);
+		title(window, demo); ShowWindow(window, showCommand); UpdateWindow(window);
 		MSG message{}; int result;
 		while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) { TranslateMessage(&message); DispatchMessageW(&message); }
 		if (result == -1 || demo.failed) return 1;
