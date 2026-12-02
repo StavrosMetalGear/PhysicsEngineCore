@@ -1,5 +1,6 @@
 #include "simulation_player_policy.h"
 #include "simulation_player_recording.h"
+#include "simulation_player_obstacle.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <stdexcept>
 
 namespace {
 using namespace physics::experimental;
@@ -23,6 +25,7 @@ struct Demo {
 	SimulationWorld world{3, fixedStep, {0.0f, -9.81f, 0.0f}, 4};
 	simulation_player::Recording recording{world.configuration()};
 	BodyId player = invalidBodyId;
+	simulation_player::Obstacle obstacle{&world, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, invalidBodyId};
 	std::filesystem::path path;
 	HDC dc = nullptr;
 	HGLRC context = nullptr;
@@ -103,7 +106,7 @@ bool render(HWND window, Demo& demo)
 void title(HWND window, const Demo& demo)
 {
 	SetWindowTextW(window, demo.full ? L"Player demo - recording full; Esc saves and quits" :
-		(demo.paused ? L"Player demo PAUSED - P resumes, Esc quits" : L"Player demo - WASD move, P pause, Esc quit"));
+		(demo.paused ? L"Player demo PAUSED - O obstacle, P resumes, Esc quits" : L"Player demo - WASD move, O obstacle, P pause, Esc quit"));
 }
 
 bool update(HWND window, Demo& demo)
@@ -155,6 +158,18 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		else if (wParam == 'P' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
 			demo->paused = !demo->paused; demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now(); title(window, *demo);
 		}
+		else if (wParam == 'O' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
+			try {
+				const auto result = simulation_player::toggleObstacle(demo->world, demo->obstacle, demo->recording);
+				if (!demo->recording.good()) throw std::runtime_error("recording failed");
+				if (result == simulation_player::ObstacleResult::RecordingFull) { demo->full = true; title(window, *demo); }
+				else if (result != simulation_player::ObstacleResult::Removed && result != simulation_player::ObstacleResult::Restored)
+					MessageBoxW(window, L"Obstacle transition blocked or failed. Move clear or check the world and retry.", L"Player demo", MB_OK | MB_ICONWARNING);
+				InvalidateRect(window, nullptr, FALSE);
+			} catch (const std::exception&) {
+				demo->failed = true; MessageBoxW(window, L"Obstacle recording failed; closing.", L"Player demo", MB_OK | MB_ICONERROR); DestroyWindow(window);
+			}
+		}
 		return 0;
 	case WM_ERASEBKGND: return 1;
 	case WM_PAINT: {
@@ -174,14 +189,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		if (!argv) return 1;
 		if (argc > 2) { LocalFree(argv); MessageBoxW(nullptr, L"Usage: simulation_live_player [new replay path]", L"Player demo", MB_OK); return 1; }
 		Demo demo; if (argc == 2) demo.path = argv[1]; LocalFree(argv);
-		BodyId obstacle1, obstacle2;
+		BodyId obstacle2;
 		if (!add(demo, {{0.0f, 0.5f, 2.0f}, {}, 0.5f}, demo.player) ||
-			!add(demo, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, obstacle1) ||
+			!add(demo, demo.obstacle.authored, demo.obstacle.id) ||
 			!add(demo, {{3.0f, 1.0f, 0.0f}, {}, 1.0f, true}, obstacle2)) return 1;
 		WNDCLASSW wc{}; wc.style = CS_OWNDC; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
 		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"PhysicsEngineCoreLivePlayer";
 		if (!RegisterClassW(&wc)) return 1;
-		HWND window = CreateWindowExW(0, wc.lpszClassName, L"Player demo - WASD move, P pause, Esc quit",
+		HWND window = CreateWindowExW(0, wc.lpszClassName, L"Player demo - WASD move, O obstacle, P pause, Esc quit",
 			WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700, nullptr, nullptr, instance, &demo);
 		if (!window) return 1;
 		ShowWindow(window, showCommand); UpdateWindow(window);
