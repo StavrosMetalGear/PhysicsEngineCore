@@ -16,6 +16,11 @@ namespace {
 
 bool validConfig(const WorldConfiguration& c)
 {
+	// Versions 1 and 2 have no sleep fields, so a sleeping-enabled world cannot be represented.
+	if (c.sleep.enabled) return false;
+	// Nor do they record the contact filter; a broadphase-enabled configuration is rejected rather
+	// than silently decoded as brute force.
+	if (c.broadphase.enabled) return false;
 	if (c.capacity > maxBodies || !std::isfinite(c.fixedStepSeconds) || c.fixedStepSeconds <= 0.0f ||
 		c.contactIterations == 0 || c.contactIterations > 32 || !std::isfinite(c.restitution) ||
 		c.restitution < 0.0f || c.restitution > 1.0f || !std::isfinite(c.bounceThreshold) || c.bounceThreshold < 0.0f) return false;

@@ -433,7 +433,7 @@ Goal: Provide a coherent runtime layer above stateless formulas and geometry pri
 161. Define serialization and replay requirements for deterministic debugging.
 162. Keep the systems layer additive and separate from the existing C formula APIs.
 
-FIRST VERTICAL SLICE (next active work; Phase 17 is not complete)
+FIRST VERTICAL SLICE (implemented as an experimental prototype; see STATUS)
 - Select a small, explicit rigid-body and shape subset after inspecting existing
   collision code and its known limitations; keep unsupported combinations explicit.
 - Define ownership, units, fixed-step semantics, and body identifiers before coding.
@@ -444,6 +444,50 @@ FIRST VERTICAL SLICE (next active work; Phase 17 is not complete)
   shape coverage and production-quality solver claims until tested.
 - Design repeatable PC workloads and measure before optimization. Target bounded,
   low-allocation steady-state behavior where feasible; verify, do not assume it.
+
+STATUS: LOCALLY VALIDATED (experimental prototype)
+- The world is experimental/SimulationWorld.{h,cpp}, built only as the build-tree
+  static target phase17_simulation_world. It is not installed, not part of the
+  PhysicsEngine library or its C API, and has no compatibility guarantee.
+- 154: experimental/PHASE17_DESIGN.md "Ownership boundaries" records what the world
+  and the host own; there is no ECS, and "systems" are the fixed step phases.
+- 155: PHASE17_DESIGN.md "First runtime target" (rigid spheres, immutable static AABBs,
+  Y=0 floor) and "Deferred domains" (particles, fluids, mixed domains not implemented).
+  Evidence: test_simulation_world, test_simulation_contacts, test_simulation_static_box,
+  test_simulation_pair_order, test_simulation_mass.
+- 156: examples/simulation_world.cpp (CTest simulation_world_example) shows creation,
+  accumulator stepping, interpolation and consumption using only SimulationWorld.h;
+  guidance is in experimental/README.md.
+- 157: PHASE17_DESIGN.md "Units, conventions and stability limits"; CTest
+  test_simulation_stability checks the guidance bound and one tunneling case. The
+  bound is guidance and is not enforced.
+- 158: SimulationWorld::step with staged commit; test_simulation_world,
+  test_simulation_contacts, test_simulation_replay.
+- 159: stable 64-bit world-local BodyIds; opt-in sort-and-sweep sphere-pair candidate
+  filter, compared bitwise with brute force by test_simulation_broadphase_differential
+  on specific scenes. include/physics/Broadphase.h and Narrowphase.h are not used
+  directly. Before/after PC timings are in PERFORMANCE_BASELINE.md.
+- 160: gravity and contacts (test_simulation_world, test_simulation_contacts),
+  opt-in sleeping (test_simulation_sleeping), removal while iterating a copied
+  overlap-pair list between steps (test_simulation_pair_lifecycle) and removal that
+  preserves the remaining bodies (test_simulation_world). Removal happens only
+  between steps; there is no removal inside step().
+- 161: experimental/REPLAY_FORMAT.md v1/v2 for sphere worlds; test_simulation_replay,
+  test_simulation_replay_format, test_simulation_replay_recovery. Box worlds, sleeping
+  and the broadphase setting are outside v1/v2 and are rejected or documented.
+- 162: separate phase17_simulation_world target; no installed header, C API or API/ABI
+  baseline was changed.
+- Vertical slice measurement: examples/simulation_world_benchmark.cpp (CTest smoke
+  simulation_world_benchmark_smoke, no timing gate) with three seeded workloads; one
+  Windows/MSVC x64 Release machine only, recorded in PERFORMANCE_BASELINE.md.
+
+REMAINING
+- Android measurements and any cross-platform or cross-compiler determinism evidence.
+- Replay of box worlds, sleeping and broadphase settings (a new format version).
+- Shapes beyond spheres and static AABBs, dynamic boxes, rotation, friction, CCD and
+  production solver claims; these depend on Phase 14 collision work.
+- A decision on whether and how any part of the world becomes an installed API
+  (Phase 11 compatibility rules would apply).
 
 PHASE 17 CHECKPOINT
 -------------------

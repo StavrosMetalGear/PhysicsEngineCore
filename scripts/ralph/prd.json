@@ -1,0 +1,107 @@
+{
+  "project": "PhysicsEngineCore",
+  "branchName": "master",
+  "description": "Phase 17 - Simulation world and systems layer: finish the remaining roadmap items 154-162 and the first vertical slice on top of the existing experimental SimulationWorld (build-tree-only phase17_simulation_world target). Resumes from commit 69be9df with 86/86 CTest tests passing. Already complete and not to be redone: fixed-step model and accumulator/interpolation guidance (156), minimal deterministic world loop (158), stable world-local IDs, contact tests and removal-during-iteration tests, replay format v1/v2 requirements for sphere worlds (161), additive separation from the C APIs (162). No commits: the maintainer commits when the whole phase is complete.",
+  "userStories": [
+    {
+      "id": "P17-001",
+      "title": "Record ownership boundaries and first-runtime decision",
+      "description": "As the maintainer, I need roadmap items 154 and 155 written down as explicit decisions so later Phase 17 work has a fixed contract. The code already implies them (a world owns copied spheres and static boxes; the host owns accumulator, IDs mapping, streaming, rendering and input; the first runtime is rigid spheres plus immutable axis-aligned static boxes), but no document states the world/entity/component/system boundaries or why particles, fluids and mixed domains are deferred.",
+      "acceptanceCriteria": [
+        "New file experimental/PHASE17_DESIGN.md with headings 'Ownership boundaries', 'First runtime target', and 'Deferred domains'",
+        "'Ownership boundaries' states what SimulationWorld owns, what the host owns, and states that there is no ECS: a body is a world-local BodyId plus SphereBody or StaticBox data; 'systems' are the fixed step phases (integrate, pair contacts, box contacts, floor) in their actual order in experimental/SimulationWorld.cpp",
+        "'First runtime target' records rigid spheres (static or dynamic) and static AABBs as the chosen target, lists unsupported combinations explicitly (rotation, friction, box-box, moving boxes, meshes, CCD), and cites at least three existing tests by CTest name as evidence",
+        "'Deferred domains' states particles, fluids and mixed-domain coupling are not implemented and points to the 'Future domain integration boundary' section of experimental/README.md instead of duplicating it",
+        "Every claim about behaviour matches the current code (no new behaviour is introduced by this story)",
+        "experimental/README.md links to experimental/PHASE17_DESIGN.md",
+        "Configure+build and full CTest pass in out/phase11-c-api"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Roadmap items 154, 155. Documentation only; do not change source. Done 2026-12-03: experimental/PHASE17_DESIGN.md created; README links to it. Build + CTest 86/86 PASS."
+    },
+    {
+      "id": "P17-002",
+      "title": "Define and test units, conventions, integration and stability limits",
+      "description": "As a host developer, I need documented and tested stability limits (roadmap item 157). Units, Y-up axes and semi-implicit Euler are documented, but the README says the prototype 'does not enforce a stability limit' and no test demonstrates the safe per-step displacement bound for discrete contacts.",
+      "acceptanceCriteria": [
+        "experimental/PHASE17_DESIGN.md gains a 'Units, conventions and stability limits' section: meters, seconds, kilograms, Y-up, right-handed axes, semi-implicit Euler order (velocity then position), and a stated guidance bound: per-step displacement |v|*dt must not exceed the smallest radius of the bodies that may collide (otherwise tunneling is possible)",
+        "New test tests/test_simulation_stability.cpp registered in CMakeLists.txt as CTest test 'test_simulation_stability', linked only to phase17_simulation_world",
+        "The test proves a sphere moving at the guidance bound against a static sphere and against the floor ends in contact without passing through, for at least two timesteps (1/60 s and 0.125 s)",
+        "The test also documents the limit by proving a sphere moving at more than twice the combined radii per step passes through a static sphere (expected tunneling), so the guidance is evidence-based",
+        "No change to SimulationWorld behaviour or public header; the limit is guidance, not enforcement",
+        "Configure+build and full CTest pass in out/phase11-c-api (test count increases by 1)"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Roadmap item 157. Depends on P17-001 for the design document. Done 2026-12-03: PHASE17_DESIGN.md 'Units, conventions and stability limits' section; tests/test_simulation_stability.cpp (CTest test_simulation_stability) covers static sphere, thin static box and floor at the bound for dt 1/60 and 0.125 over 16 start offsets, plus expected tunneling at 2.5x combined radii. No source changes. Build + CTest 87/87 PASS."
+    },
+    {
+      "id": "P17-003",
+      "title": "Add a repeatable PC workload and baseline measurement",
+      "description": "As the maintainer, I need repeatable PC measurements before any Phase 17 optimization (vertical slice: 'Design repeatable PC workloads and measure before optimization'). No benchmark exercises SimulationWorld today, so the broadphase work in P17-005 has no baseline to compare against.",
+      "acceptanceCriteria": [
+        "New executable examples/simulation_world_benchmark.cpp (CMake target simulation_world_benchmark, linked to phase17_simulation_world) with at least three fixed, seeded workloads: (a) 64 dynamic spheres falling onto the floor, (b) 256 dynamic spheres in a bounded grid with static spheres, (c) 16 dynamic spheres among 64 static boxes",
+        "Each workload runs a fixed number of steps, verifies a correctness checkpoint (all steps succeed, every position finite, stepCount equals the step count), and prints steps, total and per-step wall time, and the number of global operator new calls during the steady-state steps (counted with a replacement operator new in the benchmark only)",
+        "The executable exits non-zero if a correctness checkpoint fails",
+        "It is registered with CTest only as a correctness smoke test with a small step count (for example via a command-line argument); timing values are never a CTest pass/fail gate",
+        "PERFORMANCE_BASELINE.md gains a 'Phase 17 SimulationWorld baseline' section with the measured Release x64 numbers from out/phase11-c-api, the compiler version, CPU model, OS, the exact command used, and a statement that these are single-machine exploratory numbers with no Android results",
+        "Configure+build and full CTest pass in out/phase11-c-api"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Vertical-slice measurement requirement. Must precede P17-005 (measure before optimizing). Record steady-state allocation results as measured; do not claim zero allocation unless the counter shows zero. Done 2026-12-03: examples/simulation_world_benchmark.cpp (target simulation_world_benchmark, CTest simulation_world_benchmark_smoke --steps 20 --repeats 1); PERFORMANCE_BASELINE.md 'Phase 17 SimulationWorld baseline' section. Measured steady-state operator new calls: 0 for all three workloads. Build + CTest 88/88 PASS."
+    },
+    {
+      "id": "P17-004",
+      "title": "Add opt-in sleeping with integration tests",
+      "description": "As a host developer, I need resting dynamic spheres to be able to sleep, and roadmap item 160 requires integration tests for sleeping. SimulationWorld has no sleeping concept today. Gravity, contact and removal-during-iteration tests already exist and must keep passing.",
+      "acceptanceCriteria": [
+        "Sleeping is disabled by default; with it disabled, every existing test passes unchanged and the step results are bit-identical to before",
+        "A sleeping configuration (linear-speed threshold in m/s and a required number of consecutive steps) is set at construction only, validated (finite, nonnegative threshold; step count at least 1) and returned by configuration()",
+        "A dynamic sphere falls asleep after the configured consecutive successful steps with speed at or below the threshold; while asleep it is not integrated and its velocity is zero",
+        "A sleeping sphere wakes on setSphereVelocity, applySphereImpulse, applySphereForceForStep, setSpherePosition, and on contact with an awake dynamic sphere; removal of a static box or sphere touching it wakes it; a public query (for example isSphereSleeping) reports the state",
+        "New test tests/test_simulation_sleeping.cpp registered as CTest 'test_simulation_sleeping' covering: falls asleep resting on the floor, each wake trigger, removing a sleeping body, removing a body during iteration over a copySpheres snapshot while others sleep, a failed step not changing sleep state, and two worlds running the same command sequence producing identical snapshots and sleep states",
+        "Replay: a world with sleeping enabled is either represented by a new replay version with tests, or rejected by the recorder/reader with a test; versions 1 and 2 keep loading unchanged",
+        "experimental/README.md and experimental/PHASE17_DESIGN.md document sleeping semantics and limits (not a stability guarantee for stacks)",
+        "Configure+build and full CTest pass in out/phase11-c-api"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "Roadmap item 160 (sleeping is the only missing case). Replay CONFIG line in experimental/REPLAY_FORMAT.md has no sleep fields; handle compatibility explicitly. Done 2026-12-03: SleepConfiguration{enabled, linearSpeedThreshold, requiredSteps} as optional last constructor argument (validated, returned in configuration().sleep); isSphereSleeping(id, sleeping); command, contact and structural (add/remove/move within 1% radius margin, transitive) wake triggers; sleep state staged with the step. Replay v1/v2 reject sleep.enabled in write/replay (read always decodes disabled). tests/test_simulation_sleeping.cpp (CTest test_simulation_sleeping). Build + CTest 89/89 PASS."
+    },
+    {
+      "id": "P17-005",
+      "title": "Integrate the existing broadphase as an opt-in candidate filter",
+      "description": "As a host developer, I need broadphase integration with stable entity identifiers (roadmap item 159). experimental/README.md records why include/physics/Broadphase.h is not a drop-in replacement today: int IDs versus 64-bit world IDs, float AABB rounding, and contacts created later in the same pass (see test_simulation_pair_order). The brute-force nested insertion-order loop must remain the reference.",
+      "acceptanceCriteria": [
+        "An opt-in construction setting selects broadphase candidate filtering for sphere-sphere contacts; brute force remains the default and is unchanged",
+        "Broadphase AABBs are conservatively rounded outward, bodies are mapped from world IDs to broadphase indices without changing world-local BodyIds, and candidate pairs are still processed in nested insertion order; the design handles pairs created by earlier corrections in the same pass (documented, and covered by the test below)",
+        "Candidate pairs are confirmed with the existing sphere predicate (the narrowphase step for spheres); sphere-box and floor contacts keep their current code",
+        "New test tests/test_simulation_broadphase_differential.cpp registered as CTest 'test_simulation_broadphase_differential': for the test_simulation_pair_order scene and at least three seeded randomized scenes of at least 64 spheres run for at least 200 steps, broadphase and brute-force worlds produce identical snapshots (exact float equality) and identical stepCount after every step",
+        "simulation_world_benchmark from P17-003 gains broadphase variants, and PERFORMANCE_BASELINE.md records before/after numbers measured the same way; if broadphase is slower for a workload, that is recorded, not hidden",
+        "experimental/README.md replaces the 'Neither component is currently a drop-in replacement' text with the actual integration semantics and remaining limits",
+        "Configure+build and full CTest pass in out/phase11-c-api"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "Roadmap item 159. Depends on P17-003 (baseline) and should follow P17-004 so sleeping bodies are handled in the candidate pass. include/physics/Broadphase.h is in this repo and may be read; prefer not modifying it, and if modification is required keep existing broadphase tests passing unchanged. Done 2026-12-03: BroadphaseConfiguration{enabled} as optional last constructor argument (returned in configuration().broadphase); per-pass sort-and-sweep over double bounds widened outward by 2^-20*(|c|+r), indices not BodyIds; candidates sorted to nested insertion order and resolved via the same sleep handling + resolveContact; in-pass created contacts handled by widening every gather by the max per-axis displacement since pass start and re-gathering a row when `first` moves. Brute-force loop kept inline and unchanged. tests/test_simulation_broadphase_differential.cpp (CTest test_simulation_broadphase_differential), mutation-checked. Benchmark runs _brute and _broadphase variants; PERFORMANCE_BASELINE.md before/after section (a 48.6->14.4, b 1176->232, c 36.8->34.7 us/step; 0 steady-state new). Replay v1/v2 reject broadphase.enabled. Build + CTest 90/90 PASS."
+    },
+    {
+      "id": "P17-006",
+      "title": "Record Phase 17 status and verify the checkpoint",
+      "description": "As the maintainer, I need ROADMAP.txt to record Phase 17 progress like other phases, and evidence that the Phase 17 checkpoint is met: a minimal deterministic world can be created, stepped, tested and consumed without callers assembling internal collision and scheduling details.",
+      "acceptanceCriteria": [
+        "ROADMAP.txt Phase 17 gains a 'STATUS:' block in the style of the Phase 11 block, listing roadmap items 154-162 with the file or CTest name that evidences each, plus a 'REMAINING' list of anything still open",
+        "The block states honestly that the world is a build-tree-only experimental prototype, not an installed API, and that Android measurements and cross-platform determinism remain outstanding",
+        "The 'FIRST VERTICAL SLICE (next active work; Phase 17 is not complete)' heading is updated to reflect the actual state, without claiming items that lack evidence",
+        "simulation_world_example still demonstrates create, step with accumulator, interpolation and consumption using only experimental/SimulationWorld.h and passes in CTest",
+        "All earlier stories have passes: true before this story is marked complete",
+        "Configure+build and full CTest pass in out/phase11-c-api, with the final test count recorded in progress.txt"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "Done 2026-12-03: ROADMAP.txt Phase 17 STATUS (LOCALLY VALIDATED, experimental prototype) + REMAINING block; FIRST VERTICAL SLICE heading updated; build PASS, CTest 90/90."
+    }
+  ]
+}

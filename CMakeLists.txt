@@ -546,6 +546,18 @@ add_executable(test_simulation_mass tests/test_simulation_mass.cpp)
 target_link_libraries(test_simulation_mass PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_mass COMMAND test_simulation_mass)
 
+add_executable(test_simulation_stability tests/test_simulation_stability.cpp)
+target_link_libraries(test_simulation_stability PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_stability COMMAND test_simulation_stability)
+
+add_executable(test_simulation_sleeping tests/test_simulation_sleeping.cpp)
+target_link_libraries(test_simulation_sleeping PRIVATE phase17_replay_example)
+add_test(NAME test_simulation_sleeping COMMAND test_simulation_sleeping)
+
+add_executable(test_simulation_broadphase_differential tests/test_simulation_broadphase_differential.cpp)
+target_link_libraries(test_simulation_broadphase_differential PRIVATE phase17_replay_example)
+add_test(NAME test_simulation_broadphase_differential COMMAND test_simulation_broadphase_differential)
+
 add_executable(test_simulation_force tests/test_simulation_force.cpp)
 target_link_libraries(test_simulation_force PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_force COMMAND test_simulation_force)
@@ -593,6 +605,11 @@ add_test(NAME test_simulation_replay_recovery COMMAND test_simulation_replay_rec
 add_executable(simulation_world_example examples/simulation_world.cpp)
 target_link_libraries(simulation_world_example PRIVATE phase17_simulation_world)
 add_test(NAME simulation_world_example COMMAND simulation_world_example)
+
+add_executable(simulation_world_benchmark examples/simulation_world_benchmark.cpp)
+target_link_libraries(simulation_world_benchmark PRIVATE phase17_simulation_world)
+# Correctness smoke test only: a small step count; timing is never a pass/fail gate.
+add_test(NAME simulation_world_benchmark_smoke COMMAND simulation_world_benchmark --steps 20 --repeats 1)
 
 add_executable(simulation_scene_example examples/simulation_scene.cpp)
 target_link_libraries(simulation_scene_example PRIVATE phase17_simulation_world)

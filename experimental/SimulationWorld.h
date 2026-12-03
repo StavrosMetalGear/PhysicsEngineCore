@@ -69,6 +69,22 @@ struct SceneSegmentHit {
 	float fraction;
 };
 
+// Opt-in sleeping, fixed at construction. Disabled by default; while disabled no sleep state is
+// tracked and step results are identical to a world without this setting.
+struct SleepConfiguration {
+	bool enabled = false;
+	float linearSpeedThreshold = 0.0f; // m/s, finite and nonnegative
+	unsigned int requiredSteps = 1; // consecutive successful steps at or below the threshold, at least 1
+};
+
+// Opt-in broadphase candidate filtering for sphere-sphere contacts, fixed at construction.
+// Disabled by default (brute-force nested insertion-order loop). When enabled, a sort-and-sweep
+// pass selects candidate pairs, which are still resolved in nested insertion order with the same
+// exact sphere predicate; step results are intended to be identical to brute force.
+struct BroadphaseConfiguration {
+	bool enabled = false;
+};
+
 struct WorldConfiguration {
 	std::size_t capacity;
 	float fixedStepSeconds;
@@ -76,12 +92,15 @@ struct WorldConfiguration {
 	unsigned int contactIterations;
 	float restitution;
 	float bounceThreshold;
+	SleepConfiguration sleep{};
+	BroadphaseConfiguration broadphase{};
 };
 
 class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
-		unsigned int contactIterations = 1, float restitution = 0.0f, float bounceThreshold = 0.0f);
+		unsigned int contactIterations = 1, float restitution = 0.0f, float bounceThreshold = 0.0f,
+		SleepConfiguration sleep = {}, BroadphaseConfiguration broadphase = {});
 	SimulationWorld(const SimulationWorld&) = delete;
 	SimulationWorld& operator=(const SimulationWorld&) = delete;
 	SimulationWorld(SimulationWorld&&) = delete;
@@ -122,22 +141,43 @@ public:
 	bool applySphereForceForStep(BodyId id, const std::array<float, 3>& force);
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
 	bool removeSphere(BodyId id);
+	bool isSphereSleeping(BodyId id, bool& sleeping) const;
 	bool step();
 	WorldConfiguration configuration() const noexcept;
 	std::size_t bodyCount() const noexcept;
 	std::uint64_t stepCount() const noexcept;
 
 private:
+	struct SleepState {
+		bool sleeping = false;
+		unsigned int quietSteps = 0;
+	};
 	struct Entry {
 		BodyId id;
 		SphereBody body;
+		SleepState sleep{};
 	};
 	struct BoxEntry {
 		BodyId id;
 		StaticBox box;
 	};
 
+	// Conservative sphere bounds for the candidate pass, in double and widened outward.
+	struct SweepEntry {
+		std::array<double, 3> minimum;
+		std::array<double, 3> maximum;
+		std::size_t index;
+	};
+
 	bool advance(const SphereBody& current, SphereBody& next) const;
+	bool resolvePair(std::size_t first, std::size_t second, bool sleepEnabled);
+	bool resolvePairsSweep(bool sleepEnabled);
+	void gatherCandidates(std::size_t first, std::size_t after, double displacement, double maxWidth);
+	static void wake(SleepState& state) noexcept;
+	void wakeTouchingSphere(const SphereBody& body) noexcept;
+	void wakeTouchingBox(const StaticBox& box) noexcept;
+	void wakeSphereAt(std::size_t index) noexcept;
+	void propagateWake() noexcept;
 
 	std::size_t capacity_;
 	float fixedStepSeconds_;
@@ -145,11 +185,18 @@ private:
 	unsigned int contactIterations_;
 	float restitution_;
 	float bounceThreshold_;
+	SleepConfiguration sleep_;
+	BroadphaseConfiguration broadphase_;
 	BodyId nextId_ = 1;
 	std::uint64_t stepCount_ = 0;
 	std::vector<Entry> bodies_;
 	std::vector<BoxEntry> boxes_;
 	std::vector<SphereBody> staged_;
+	std::vector<SleepState> stagedSleep_;
+	std::vector<std::size_t> wakeQueue_;
+	std::vector<SweepEntry> sweep_;
+	std::vector<std::array<float, 3>> passStart_;
+	std::vector<std::size_t> candidates_;
 };
 
 }

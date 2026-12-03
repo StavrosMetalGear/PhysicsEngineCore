@@ -33,6 +33,45 @@ bool storeFloat(double value, float& result)
 	return true;
 }
 
+// Relative contact margin for wake checks: resting contacts are separated by float rounding,
+// so a sleeping sphere counts as touching within 1% of its radius.
+constexpr double wakeMarginFraction = 0.01;
+
+bool spheresOverlap(const SphereBody& first, const SphereBody& second)
+{
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double offset = static_cast<double>(second.position[axis]) - first.position[axis];
+		distanceSquared += offset * offset;
+	}
+	const double radiusSum = static_cast<double>(first.radius) + second.radius;
+	return distanceSquared <= radiusSum * radiusSum;
+}
+
+bool sphereTouchesSleeper(const SphereBody& other, const SphereBody& sleeper)
+{
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double offset = static_cast<double>(other.position[axis]) - sleeper.position[axis];
+		distanceSquared += offset * offset;
+	}
+	const double reach = static_cast<double>(other.radius) + sleeper.radius * (1.0 + wakeMarginFraction);
+	return distanceSquared <= reach * reach;
+}
+
+bool boxTouchesSleeper(const StaticBox& box, const SphereBody& sleeper)
+{
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double center = sleeper.position[axis];
+		const double closest = (std::max)(static_cast<double>(box.minimum[axis]),
+			(std::min)(center, static_cast<double>(box.maximum[axis])));
+		distanceSquared += (center - closest) * (center - closest);
+	}
+	const double reach = sleeper.radius * (1.0 + wakeMarginFraction);
+	return distanceSquared <= reach * reach;
+}
+
 bool resolveContact(SphereBody& first, SphereBody& second, float restitution, float bounceThreshold)
 {
 	if (first.isStatic && second.isStatic) return true;
@@ -67,6 +106,15 @@ bool resolveContact(SphereBody& first, SphereBody& second, float restitution, fl
 			!storeFloat(static_cast<double>(second.velocity[axis]) + impulse * secondWeight * normal[axis], second.velocity[axis])) return false;
 	}
 	return true;
+}
+
+// Outward widening for candidate bounds. Bounds are computed in double from float positions and
+// radii; the exact predicate in resolveContact also works in double, so its rounding is many
+// orders of magnitude below this relative margin. Widening only adds candidates, which the exact
+// predicate then rejects, so it cannot change results.
+double boundsPad(double center, double radius)
+{
+	return (std::fabs(center) + radius) * (1.0 / 1048576.0);
 }
 
 bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, float bounceThreshold)
@@ -114,10 +162,14 @@ bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, flo
 }
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
-	unsigned int contactIterations, float restitution, float bounceThreshold)
+	unsigned int contactIterations, float restitution, float bounceThreshold, SleepConfiguration sleep,
+	BroadphaseConfiguration broadphase)
 	: capacity_(capacity), fixedStepSeconds_(fixedStepSeconds), gravity_(gravity), contactIterations_(contactIterations),
-	  restitution_(restitution), bounceThreshold_(bounceThreshold)
+	  restitution_(restitution), bounceThreshold_(bounceThreshold), sleep_(sleep), broadphase_(broadphase)
 {
+	if (!std::isfinite(sleep_.linearSpeedThreshold) || sleep_.linearSpeedThreshold < 0.0f || sleep_.requiredSteps == 0) {
+		throw std::invalid_argument("Invalid sleep speed threshold or required step count");
+	}
 	if (!std::isfinite(fixedStepSeconds_) || fixedStepSeconds_ <= 0.0f || !finiteVector(gravity_) ||
 		contactIterations_ == 0 || contactIterations_ > 32 || !std::isfinite(restitution_) ||
 		restitution_ < 0.0f || restitution_ > 1.0f || !std::isfinite(bounceThreshold_) || bounceThreshold_ < 0.0f) {
@@ -126,13 +178,88 @@ SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, s
 	bodies_.reserve(capacity_);
 	boxes_.reserve(capacity_);
 	staged_.reserve(capacity_);
+	if (sleep_.enabled) {
+		stagedSleep_.reserve(capacity_);
+		wakeQueue_.reserve(capacity_);
+	}
+	if (broadphase_.enabled) {
+		sweep_.reserve(capacity_);
+		passStart_.reserve(capacity_);
+		candidates_.reserve(capacity_);
+	}
+}
+
+void SimulationWorld::wake(SleepState& state) noexcept
+{
+	state.sleeping = false;
+	state.quietSteps = 0;
+}
+
+void SimulationWorld::wakeTouchingSphere(const SphereBody& body) noexcept
+{
+	for (std::size_t index = 0; index < bodies_.size(); ++index) {
+		Entry& entry = bodies_[index];
+		if (entry.sleep.sleeping && sphereTouchesSleeper(body, entry.body)) {
+			wake(entry.sleep);
+			wakeQueue_.push_back(index);
+		}
+	}
+	propagateWake();
+}
+
+void SimulationWorld::wakeTouchingBox(const StaticBox& box) noexcept
+{
+	for (std::size_t index = 0; index < bodies_.size(); ++index) {
+		Entry& entry = bodies_[index];
+		if (entry.sleep.sleeping && boxTouchesSleeper(box, entry.body)) {
+			wake(entry.sleep);
+			wakeQueue_.push_back(index);
+		}
+	}
+	propagateWake();
+}
+
+void SimulationWorld::wakeSphereAt(std::size_t index) noexcept
+{
+	wake(bodies_[index].sleep);
+	wakeTouchingSphere(bodies_[index].body);
+}
+
+// Breadth-first wake of sleeping spheres that touch a sphere woken by a command or structural
+// change. Each sphere enters the queue at most once (only on a sleeping-to-awake transition), so
+// the queue reserved at construction never grows beyond capacity.
+void SimulationWorld::propagateWake() noexcept
+{
+	for (std::size_t cursor = 0; cursor < wakeQueue_.size(); ++cursor) {
+		const SphereBody& source = bodies_[wakeQueue_[cursor]].body;
+		for (std::size_t index = 0; index < bodies_.size(); ++index) {
+			Entry& entry = bodies_[index];
+			if (entry.sleep.sleeping && sphereTouchesSleeper(source, entry.body)) {
+				wake(entry.sleep);
+				wakeQueue_.push_back(index);
+			}
+		}
+	}
+	wakeQueue_.clear();
+}
+
+bool SimulationWorld::isSphereSleeping(BodyId id, bool& sleeping) const
+{
+	for (const Entry& entry : bodies_) {
+		if (entry.id == id) {
+			sleeping = entry.sleep.sleeping;
+			return true;
+		}
+	}
+	return false;
 }
 
 BodyId SimulationWorld::addSphere(const SphereBody& body)
 {
 	if (!validBody(body) || bodies_.size() + boxes_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
 	const BodyId id = nextId_;
-	bodies_.push_back({id, body});
+	if (sleep_.enabled) wakeTouchingSphere(body);
+	bodies_.push_back({id, body, {}});
 	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
 	return id;
 }
@@ -143,6 +270,7 @@ BodyId SimulationWorld::addStaticBox(const StaticBox& box)
 		return invalidBodyId;
 	for (std::size_t axis = 0; axis < 3; ++axis) if (box.minimum[axis] >= box.maximum[axis]) return invalidBodyId;
 	const BodyId id = nextId_;
+	if (sleep_.enabled) wakeTouchingBox(box);
 	boxes_.push_back({id, box});
 	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
 	return id;
@@ -169,7 +297,12 @@ bool SimulationWorld::copyStaticBoxes(BoxSnapshot* results, std::size_t resultCa
 bool SimulationWorld::removeStaticBox(BodyId id)
 {
 	for (auto entry = boxes_.begin(); entry != boxes_.end(); ++entry) {
-		if (entry->id == id) { boxes_.erase(entry); return true; }
+		if (entry->id == id) {
+			const StaticBox removed = entry->box;
+			boxes_.erase(entry);
+			if (sleep_.enabled) wakeTouchingBox(removed);
+			return true;
+		}
 	}
 	return false;
 }
@@ -437,6 +570,7 @@ bool SimulationWorld::setSphereVelocity(BodyId id, const std::array<float, 3>& v
 		if (entry.id == id) {
 			if (entry.body.isStatic) return false;
 			entry.body.velocity = velocity;
+			if (sleep_.enabled) wakeSphereAt(static_cast<std::size_t>(&entry - bodies_.data()));
 			return true;
 		}
 	}
@@ -455,6 +589,7 @@ bool SimulationWorld::applySphereImpulse(BodyId id, const std::array<float, 3>& 
 					static_cast<double>(impulse[axis]) / entry.body.mass, velocity[axis])) return false;
 			}
 			entry.body.velocity = velocity;
+			if (sleep_.enabled) wakeSphereAt(static_cast<std::size_t>(&entry - bodies_.data()));
 			return true;
 		}
 	}
@@ -473,6 +608,7 @@ bool SimulationWorld::applySphereForceForStep(BodyId id, const std::array<float,
 				if (!storeFloat(static_cast<double>(entry.body.velocity[axis]) + delta, velocity[axis])) return false;
 			}
 			entry.body.velocity = velocity;
+			if (sleep_.enabled) wakeSphereAt(static_cast<std::size_t>(&entry - bodies_.data()));
 			return true;
 		}
 	}
@@ -484,7 +620,13 @@ bool SimulationWorld::setSpherePosition(BodyId id, const std::array<float, 3>& p
 	if (!finiteVector(position)) return false;
 	for (Entry& entry : bodies_) {
 		if (entry.id == id) {
+			const SphereBody previous = entry.body;
 			entry.body.position = position;
+			if (sleep_.enabled) {
+				if (!entry.body.isStatic) wake(entry.sleep);
+				wakeTouchingSphere(previous);
+				wakeTouchingSphere(entry.body);
+			}
 			return true;
 		}
 	}
@@ -495,7 +637,9 @@ bool SimulationWorld::removeSphere(BodyId id)
 {
 	for (auto entry = bodies_.begin(); entry != bodies_.end(); ++entry) {
 		if (entry->id == id) {
+			const SphereBody removed = entry->body;
 			bodies_.erase(entry);
+			if (sleep_.enabled) wakeTouchingSphere(removed);
 			return true;
 		}
 	}
@@ -519,24 +663,157 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 	return true;
 }
 
+// One sphere pair in the contact pass: sleep handling, then the exact predicate and response in
+// resolveContact (a non-overlapping pair is a no-op there).
+bool SimulationWorld::resolvePair(std::size_t first, std::size_t second, bool sleepEnabled)
+{
+	if (sleepEnabled) {
+		SleepState& firstSleep = stagedSleep_[first];
+		SleepState& secondSleep = stagedSleep_[second];
+		if (firstSleep.sleeping || secondSleep.sleeping) {
+			if (firstSleep.sleeping && secondSleep.sleeping) return true;
+			const SphereBody& awake = firstSleep.sleeping ? staged_[second] : staged_[first];
+			if (awake.isStatic || !spheresOverlap(staged_[first], staged_[second])) return true;
+			wake(firstSleep.sleeping ? firstSleep : secondSleep);
+		}
+	}
+	return resolveContact(staged_[first], staged_[second], restitution_, bounceThreshold_);
+}
+
+// Collects, in ascending index order, every index greater than `after` whose pass-start bounds
+// overlap the current bounds of `first` widened by `displacement`, the largest per-axis distance
+// any sphere has moved since the pass started. A sphere that moved at most `displacement` and
+// overlaps `first` now must therefore be collected.
+void SimulationWorld::gatherCandidates(std::size_t first, std::size_t after, double displacement, double maxWidth)
+{
+	candidates_.clear();
+	const SphereBody& body = staged_[first];
+	std::array<double, 3> low{};
+	std::array<double, 3> high{};
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double center = body.position[axis];
+		const double reach = static_cast<double>(body.radius) + boundsPad(center, body.radius) + displacement;
+		low[axis] = center - reach;
+		high[axis] = center + reach;
+	}
+	// Entries are sorted by minimum x; an entry with maximum x >= low x has minimum x >= low x - maxWidth.
+	const double searchLow = low[0] - maxWidth;
+	auto entry = std::lower_bound(sweep_.begin(), sweep_.end(), searchLow,
+		[](const SweepEntry& value, double key) { return value.minimum[0] < key; });
+	for (; entry != sweep_.end() && entry->minimum[0] <= high[0]; ++entry) {
+		if (entry->index <= after) continue;
+		bool overlaps = true;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			if (entry->maximum[axis] < low[axis] || entry->minimum[axis] > high[axis]) { overlaps = false; break; }
+		}
+		if (overlaps) candidates_.push_back(entry->index);
+	}
+	std::sort(candidates_.begin(), candidates_.end());
+}
+
+// Broadphase sphere pair pass. Produces the same pair resolutions, in the same nested insertion
+// order, as the brute-force loop: every pair that overlaps when the brute-force loop would reach
+// it is a candidate. Pairs skipped here do not overlap at that moment and would be no-ops.
+// Corrections move spheres during the pass, so candidates are not frozen at the pass start:
+// the row of `first` is re-gathered whenever resolving a pair moves `first`, and every gather is
+// widened by the largest displacement seen so far in this pass.
+bool SimulationWorld::resolvePairsSweep(bool sleepEnabled)
+{
+	const std::size_t count = staged_.size();
+	sweep_.clear();
+	passStart_.clear();
+	double maxWidth = 0.0;
+	for (std::size_t index = 0; index < count; ++index) {
+		const SphereBody& body = staged_[index];
+		SweepEntry entry{};
+		entry.index = index;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double center = body.position[axis];
+			const double reach = static_cast<double>(body.radius) + boundsPad(center, body.radius);
+			entry.minimum[axis] = center - reach;
+			entry.maximum[axis] = center + reach;
+		}
+		maxWidth = (std::max)(maxWidth, entry.maximum[0] - entry.minimum[0]);
+		sweep_.push_back(entry);
+		passStart_.push_back(body.position);
+	}
+	maxWidth += boundsPad(maxWidth, 0.0);
+	std::sort(sweep_.begin(), sweep_.end(), [](const SweepEntry& a, const SweepEntry& b) {
+		return a.minimum[0] < b.minimum[0] || (a.minimum[0] == b.minimum[0] && a.index < b.index);
+	});
+
+	double displacement = 0.0;
+	const auto moved = [this](std::size_t index) {
+		double largest = 0.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double distance = std::fabs(static_cast<double>(staged_[index].position[axis]) - passStart_[index][axis]);
+			largest = (std::max)(largest, distance);
+		}
+		return largest;
+	};
+	for (std::size_t first = 0; first < count; ++first) {
+		std::size_t after = first;
+		bool regather = true;
+		while (regather) {
+			regather = false;
+			gatherCandidates(first, after, displacement, maxWidth);
+			for (std::size_t candidate = 0; candidate < candidates_.size(); ++candidate) {
+				const std::size_t second = candidates_[candidate];
+				const std::array<float, 3> before = staged_[first].position;
+				if (!resolvePair(first, second, sleepEnabled)) return false;
+				displacement = (std::max)(displacement, (std::max)(moved(first), moved(second)));
+				if (staged_[first].position != before) {
+					after = second;
+					regather = true;
+					break;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 bool SimulationWorld::step()
 {
 	if (stepCount_ == std::numeric_limits<std::uint64_t>::max()) return false;
+	const bool sleepEnabled = sleep_.enabled;
 	staged_.clear();
+	stagedSleep_.clear();
 	SphereBody next{};
 	for (const Entry& entry : bodies_) {
-		if (!advance(entry.body, next)) return false;
+		if (sleepEnabled && entry.sleep.sleeping) next = entry.body;
+		else if (!advance(entry.body, next)) return false;
 		staged_.push_back(next);
+		if (sleepEnabled) stagedSleep_.push_back(entry.sleep);
 	}
 	for (unsigned int iteration = 0; iteration < contactIterations_; ++iteration) {
-		for (std::size_t first = 0; first < staged_.size(); ++first) {
-			for (std::size_t second = first + 1; second < staged_.size(); ++second) {
-				if (!resolveContact(staged_[first], staged_[second], restitution_, bounceThreshold_)) return false;
+		if (broadphase_.enabled) {
+			if (!resolvePairsSweep(sleepEnabled)) return false;
+		} else {
+			// Reference brute-force loop, kept inline as before; resolvePair mirrors its body.
+			for (std::size_t first = 0; first < staged_.size(); ++first) {
+				for (std::size_t second = first + 1; second < staged_.size(); ++second) {
+					if (sleepEnabled) {
+						SleepState& firstSleep = stagedSleep_[first];
+						SleepState& secondSleep = stagedSleep_[second];
+						if (firstSleep.sleeping || secondSleep.sleeping) {
+							if (firstSleep.sleeping && secondSleep.sleeping) continue;
+							const SphereBody& awake = firstSleep.sleeping ? staged_[second] : staged_[first];
+							if (awake.isStatic || !spheresOverlap(staged_[first], staged_[second])) continue;
+							wake(firstSleep.sleeping ? firstSleep : secondSleep);
+						}
+					}
+					if (!resolveContact(staged_[first], staged_[second], restitution_, bounceThreshold_)) return false;
+				}
 			}
 		}
-		for (SphereBody& body : staged_)
-			for (const BoxEntry& box : boxes_) if (!resolveBox(body, box.box, restitution_, bounceThreshold_)) return false;
-		for (SphereBody& body : staged_) {
+		for (std::size_t index = 0; index < staged_.size(); ++index) {
+			if (sleepEnabled && stagedSleep_[index].sleeping) continue;
+			for (const BoxEntry& box : boxes_) if (!resolveBox(staged_[index], box.box, restitution_, bounceThreshold_)) return false;
+		}
+		for (std::size_t index = 0; index < staged_.size(); ++index) {
+			if (sleepEnabled && stagedSleep_[index].sleeping) continue;
+			SphereBody& body = staged_[index];
 			if (!body.isStatic && body.position[1] <= body.radius) {
 				body.position[1] = body.radius;
 				if (body.velocity[1] < 0.0f)
@@ -544,8 +821,29 @@ bool SimulationWorld::step()
 			}
 		}
 	}
+	if (sleepEnabled) {
+		const double threshold = sleep_.linearSpeedThreshold;
+		for (std::size_t index = 0; index < staged_.size(); ++index) {
+			SleepState& state = stagedSleep_[index];
+			SphereBody& body = staged_[index];
+			if (body.isStatic || state.sleeping) continue;
+			if (bodies_[index].sleep.sleeping) continue; // woken by contact during this step; quietSteps is already zero
+			double speedSquared = 0.0;
+			for (float component : body.velocity) speedSquared += static_cast<double>(component) * component;
+			if (speedSquared > threshold * threshold) {
+				state.quietSteps = 0;
+				continue;
+			}
+			if (state.quietSteps < sleep_.requiredSteps) ++state.quietSteps;
+			if (state.quietSteps >= sleep_.requiredSteps) {
+				state.sleeping = true;
+				body.velocity = {0.0f, 0.0f, 0.0f};
+			}
+		}
+	}
 	for (std::size_t index = 0; index < staged_.size(); ++index) {
 		bodies_[index].body = staged_[index];
+		if (sleepEnabled) bodies_[index].sleep = stagedSleep_[index];
 	}
 	++stepCount_;
 	return true;
@@ -553,7 +851,7 @@ bool SimulationWorld::step()
 
 WorldConfiguration SimulationWorld::configuration() const noexcept
 {
-	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_, bounceThreshold_};
+	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_, bounceThreshold_, sleep_, broadphase_};
 }
 
 std::size_t SimulationWorld::bodyCount() const noexcept
