@@ -87,7 +87,7 @@ bool render(HWND window, Demo& demo)
 	const double aspect = static_cast<double>(width) / height;
 	glOrtho(-10.0 * aspect, 10.0 * aspect, -10.0, 10.0, -20.0, 20.0);
 	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
-	glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
+	glRotatef(90.0f, 1.0f, 0.0f, 0.0f);
 	glColor3f(0.42f, 0.62f, 0.38f); glBegin(GL_QUADS);
 	glVertex3f(-20, 0, -20); glVertex3f(-20, 0, 20); glVertex3f(20, 0, 20); glVertex3f(20, 0, -20); glEnd();
 	glColor3f(0.25f, 0.4f, 0.25f); glBegin(GL_LINES);
