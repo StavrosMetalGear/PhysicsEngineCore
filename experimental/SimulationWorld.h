@@ -43,8 +43,21 @@ struct SphereSegmentHit {
 	float fraction;
 };
 
+struct BoxSegmentHit {
+	BodyId id;
+	float fraction;
+};
+
 struct FloorSegmentHit {
 	bool hit;
+	float fraction;
+};
+
+enum class FullSceneSegmentHitKind { None, Sphere, Box, Floor };
+
+struct FullSceneSegmentHit {
+	FullSceneSegmentHitKind kind;
+	BodyId id;
 	float fraction;
 };
 
@@ -87,6 +100,12 @@ public:
 	bool queryAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
 		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
 		BodyId ignoredBody = invalidBodyId) const;
+	bool queryBoxesSphere(const std::array<float, 3>& center, float radius,
+		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
+		BodyId ignoredBody = invalidBodyId) const;
+	bool queryBoxesAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
+		BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches,
+		BodyId ignoredBody = invalidBodyId) const;
 	bool querySpherePairs(SphereOverlapPair* results, std::size_t resultCapacity, std::size_t& totalMatches) const;
 	bool querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		SphereSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
@@ -94,6 +113,10 @@ public:
 		FloorSegmentHit& hit) const;
 	bool querySceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 		SceneSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
+	bool queryBoxSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+		BoxSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
+	bool queryFullSceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+		FullSceneSegmentHit& hit, BodyId ignoredBody = invalidBodyId) const;
 	bool setSphereVelocity(BodyId id, const std::array<float, 3>& velocity);
 	bool applySphereImpulse(BodyId id, const std::array<float, 3>& impulse);
 	bool applySphereForceForStep(BodyId id, const std::array<float, 3>& force);

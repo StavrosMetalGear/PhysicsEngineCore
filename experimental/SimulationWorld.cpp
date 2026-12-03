@@ -266,6 +266,40 @@ bool SimulationWorld::querySpherePairs(SphereOverlapPair* results, std::size_t r
 	return true;
 }
 
+bool SimulationWorld::queryBoxesSphere(const std::array<float, 3>& center, float radius,
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches, BodyId ignoredBody) const
+{
+	if (!finiteVector(center) || !std::isfinite(radius) || radius < 0.0f ||
+		(resultCapacity != 0 && results == nullptr)) return false;
+	const Sphere sphere{center, radius};
+	std::size_t count = 0;
+	for (const BoxEntry& entry : boxes_) {
+		if (entry.id != ignoredBody && intersects_aabb_sphere({entry.box.minimum, entry.box.maximum}, sphere)) {
+			if (count < resultCapacity) results[count] = entry.id;
+			++count;
+		}
+	}
+	totalMatches = count;
+	return true;
+}
+
+bool SimulationWorld::queryBoxesAabb(const std::array<float, 3>& minimum, const std::array<float, 3>& maximum,
+	BodyId* results, std::size_t resultCapacity, std::size_t& totalMatches, BodyId ignoredBody) const
+{
+	if (!finiteVector(minimum) || !finiteVector(maximum) || (resultCapacity != 0 && results == nullptr)) return false;
+	for (std::size_t axis = 0; axis < 3; ++axis) if (minimum[axis] > maximum[axis]) return false;
+	const AABB query{minimum, maximum};
+	std::size_t count = 0;
+	for (const BoxEntry& entry : boxes_) {
+		if (entry.id != ignoredBody && query.intersects({entry.box.minimum, entry.box.maximum})) {
+			if (count < resultCapacity) results[count] = entry.id;
+			++count;
+		}
+	}
+	totalMatches = count;
+	return true;
+}
+
 bool SimulationWorld::querySegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 	SphereSegmentHit& hit, BodyId ignoredBody) const
 {
@@ -330,6 +364,38 @@ bool SimulationWorld::queryFloorSegment(const std::array<float, 3>& start, const
 	return true;
 }
 
+bool SimulationWorld::queryBoxSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+	BoxSegmentHit& hit, BodyId ignoredBody) const
+{
+	if (!finiteVector(start) || !finiteVector(end)) return false;
+	BoxSegmentHit closest{invalidBodyId, 0.0f};
+	double closestFraction = 0.0;
+	for (const BoxEntry& entry : boxes_) {
+		if (entry.id == ignoredBody) continue;
+		double first = 0.0, last = 1.0;
+		bool intersects = true;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double direction = static_cast<double>(end[axis]) - start[axis];
+			if (direction == 0.0) {
+				if (start[axis] < entry.box.minimum[axis] || start[axis] > entry.box.maximum[axis]) { intersects = false; break; }
+				continue;
+			}
+			double a = (static_cast<double>(entry.box.minimum[axis]) - start[axis]) / direction;
+			double b = (static_cast<double>(entry.box.maximum[axis]) - start[axis]) / direction;
+			if (a > b) std::swap(a, b);
+			first = (std::max)(first, a);
+			last = (std::min)(last, b);
+			if (first > last) { intersects = false; break; }
+		}
+		if (intersects && (closest.id == invalidBodyId || first < closestFraction)) {
+			closest = {entry.id, static_cast<float>(first)};
+			closestFraction = first;
+		}
+	}
+	hit = closest;
+	return true;
+}
+
 bool SimulationWorld::querySceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
 	SceneSegmentHit& hit, BodyId ignoredBody) const
 {
@@ -342,6 +408,24 @@ bool SimulationWorld::querySceneSegment(const std::array<float, 3>& start, const
 		hit = {SegmentHitKind::Sphere, sphere.id, sphere.fraction};
 	} else {
 		hit = {SegmentHitKind::None, invalidBodyId, 0.0f};
+	}
+	return true;
+}
+
+bool SimulationWorld::queryFullSceneSegment(const std::array<float, 3>& start, const std::array<float, 3>& end,
+	FullSceneSegmentHit& hit, BodyId ignoredBody) const
+{
+	SceneSegmentHit scene{};
+	BoxSegmentHit box{};
+	if (!querySceneSegment(start, end, scene, ignoredBody) || !queryBoxSegment(start, end, box, ignoredBody)) return false;
+	if (box.id != invalidBodyId && (scene.kind == SegmentHitKind::None || box.fraction < scene.fraction)) {
+		hit = {FullSceneSegmentHitKind::Box, box.id, box.fraction};
+	} else if (scene.kind == SegmentHitKind::Floor) {
+		hit = {FullSceneSegmentHitKind::Floor, invalidBodyId, scene.fraction};
+	} else if (scene.kind == SegmentHitKind::Sphere) {
+		hit = {FullSceneSegmentHitKind::Sphere, scene.id, scene.fraction};
+	} else {
+		hit = {FullSceneSegmentHitKind::None, invalidBodyId, 0.0f};
 	}
 	return true;
 }

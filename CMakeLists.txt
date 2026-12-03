@@ -466,6 +466,10 @@ add_executable(test_simulation_static_box tests/test_simulation_static_box.cpp)
 target_link_libraries(test_simulation_static_box PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_static_box COMMAND test_simulation_static_box)
 
+add_executable(test_simulation_box_queries tests/test_simulation_box_queries.cpp)
+target_link_libraries(test_simulation_box_queries PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_box_queries COMMAND test_simulation_box_queries)
+
 add_executable(simulation_box_scene examples/simulation_box_scene.cpp)
 target_link_libraries(simulation_box_scene PRIVATE phase17_simulation_world)
 add_test(NAME simulation_box_scene COMMAND simulation_box_scene)

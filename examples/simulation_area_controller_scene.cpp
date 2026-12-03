@@ -13,6 +13,11 @@ int main()
 	Controller controller(world, player, scene.west, scene.east);
 	if (controller.tick(0, 2) != TickResult::PausedMissingGeometry || world.stepCount() != 0 ||
 		controller.stageDestination() != Result::Success) return 1;
+	FullSceneSegmentHit probe{};
+	if (!world.queryFullSceneSegment({0, 1, 0}, {0, 1, 3}, probe, player) ||
+		probe.kind != FullSceneSegmentHitKind::Box || probe.id != scene.west.ids[0] || probe.fraction != 0.5f) return 1;
+	std::size_t overlapCount = 0;
+	if (!world.queryBoxesSphere({7, 1, 0}, 0, nullptr, 0, overlapCount) || overlapCount != 1) return 1;
 	for (int i = 0; i < 4; ++i) if (controller.tick(0, 2) != TickResult::Stepped) return 1;
 	SphereBody body{};
 	if (!world.getSphere(player, body) || body.position[2] != 1 || body.velocity[2] != 0) return 1;
