@@ -1,7 +1,7 @@
 #include "simulation_player_policy.h"
 #include "simulation_player_recording.h"
 #include "simulation_player_obstacle.h"
-#include "simulation_player_goal.h"
+#include "simulation_player_course.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -28,7 +28,7 @@ struct Demo {
 	SimulationWorld world{3, fixedStep, {0.0f, -9.81f, 0.0f}, 4};
 	simulation_player::Recording recording{world.configuration()};
 	BodyId player = invalidBodyId;
-	std::optional<simulation_player::Goal> goal;
+	std::optional<simulation_player::Course> course;
 	simulation_player::ObstacleSelection obstacles{{{
 		{&world, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, invalidBodyId},
 		{&world, {{3.0f, 1.0f, 0.0f}, {}, 1.0f, true}, invalidBodyId}
@@ -95,15 +95,20 @@ bool render(HWND window, Demo& demo)
 		glVertex3f(-20, 0.01f, static_cast<float>(i)); glVertex3f(20, 0.01f, static_cast<float>(i));
 	}
 	glEnd();
-	glColor3f(demo.goal->completed() ? 0.1f : 0.0f, demo.goal->completed() ? 0.8f : 0.65f, 0.9f);
-	glBegin(GL_TRIANGLE_FAN);
-	glVertex3f(simulation_player::goalX, 0.02f, simulation_player::goalZ);
-	for (int j = 0; j <= 48; ++j) {
-		const double angle = 2.0 * pi * j / 48;
-		glVertex3f(simulation_player::goalX + simulation_player::goalRadius * static_cast<float>(std::cos(angle)), 0.02f,
-			simulation_player::goalZ + simulation_player::goalRadius * static_cast<float>(std::sin(angle)));
+	for (std::size_t i = 0; i < simulation_player::courseRegions.size(); ++i) {
+		const auto& region = simulation_player::courseRegions[i];
+		if (i < demo.course->progress()) glColor3f(0.1f, 0.8f, 0.2f);
+		else if (i == demo.course->progress()) glColor3f(0.0f, 0.75f, 0.95f);
+		else glColor3f(0.45f, 0.45f, 0.45f);
+		glBegin(GL_TRIANGLE_FAN);
+		glVertex3f(region.x, 0.02f, region.z);
+		for (int j = 0; j <= 48; ++j) {
+			const double angle = 2.0 * pi * j / 48;
+			glVertex3f(region.x + region.radius * static_cast<float>(std::cos(angle)), 0.02f,
+				region.z + region.radius * static_cast<float>(std::sin(angle)));
+		}
+		glEnd();
 	}
-	glEnd();
 	SphereSnapshot bodies[3]{}; std::size_t count = 0;
 	if (!demo.world.copySpheres(bodies, 3, count) || count > 3) return false;
 	for (std::size_t i = 0; i < count; ++i) {
@@ -136,9 +141,10 @@ void title(HWND window, const Demo& demo)
 	std::wstring text = L"Player demo | obstacle " + std::to_wstring(demo.obstacles.selectedIndex() + 1);
 	text += demo.obstacles.selected().id == invalidBodyId ? L" absent | " : L" present | ";
 	text += demo.full ? L"recording full" : (demo.paused ? L"paused" : L"running");
-	text += demo.goal->completed() ? L" | GOAL REACHED (R rearm)" : L" | reach cyan goal";
+	text += demo.course->completed() ? L" | COURSE COMPLETE" : L" | next cyan region";
+	text += L" (" + std::to_wstring(demo.course->progress()) + L"/3)";
 	text += L" | "; text += demo.feedback;
-	text += L" | 1/2 select, O toggle, P pause, R rearm, WASD, Esc";
+	text += L" | 1/2 select, O toggle, P pause, R reset, WASD, Esc";
 	SetWindowTextW(window, text.c_str());
 }
 
@@ -147,7 +153,7 @@ bool update(HWND window, Demo& demo)
 	const auto now = std::chrono::steady_clock::now();
 	const double elapsed = std::clamp(std::chrono::duration<double>(now - demo.previous).count(), 0.0, 0.1);
 	demo.previous = now;
-	if (demo.paused || demo.full || demo.goal->completed()) { demo.accumulator = 0.0; return true; }
+	if (demo.paused || demo.full || demo.course->completed()) { demo.accumulator = 0.0; return true; }
 	demo.accumulator += elapsed;
 	unsigned int steps = 0;
 	while (demo.accumulator >= fixedStep && steps < 8) {
@@ -155,7 +161,8 @@ bool update(HWND window, Demo& demo)
 		const bool focused = GetFocus() == window;
 		const int x = static_cast<int>(focused && (GetKeyState('D') & 0x8000)) - static_cast<int>(focused && (GetKeyState('A') & 0x8000));
 		const int z = static_cast<int>(focused && (GetKeyState('S') & 0x8000)) - static_cast<int>(focused && (GetKeyState('W') & 0x8000));
-		const auto result = demo.goal->tick(demo.world, x, z, false,
+		const auto before = demo.course->progress();
+		const auto result = demo.course->tick(demo.world, x, z, false,
 			&simulation_player::Recording::observe, &demo.recording);
 		if (!demo.recording.good()) return false;
 		if (result.result != simulation_player::Result::Stepped) {
@@ -164,7 +171,8 @@ bool update(HWND window, Demo& demo)
 			break;
 		}
 		demo.accumulator -= fixedStep; ++steps;
-		if (demo.goal->completed()) { demo.accumulator = 0.0; title(window, demo); break; }
+		if (demo.course->progress() != before) title(window, demo);
+		if (demo.course->completed()) { demo.accumulator = 0.0; break; }
 	}
 	if (demo.accumulator >= fixedStep) demo.accumulator = std::fmod(demo.accumulator, fixedStep);
 	InvalidateRect(window, nullptr, FALSE);
@@ -190,8 +198,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 	case WM_KEYDOWN:
 		if (wParam == VK_ESCAPE) DestroyWindow(window);
 		else if (wParam == 'R' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
-			demo->goal->reset(); demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now();
-			demo->feedback = L"goal rearmed"; title(window, *demo); InvalidateRect(window, nullptr, FALSE);
+			demo->course->reset(); demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now();
+			demo->feedback = L"course reset"; title(window, *demo); InvalidateRect(window, nullptr, FALSE);
 		}
 		else if ((wParam == '1' || wParam == '2') && !(lParam & (static_cast<LPARAM>(1) << 30))) {
 			demo->obstacles.select(static_cast<std::size_t>(wParam - '1'));
@@ -241,7 +249,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		if (!add(demo, {{0.0f, 0.5f, 2.0f}, {}, 0.5f}, demo.player) ||
 			!add(demo, demo.obstacles.at(0).authored, demo.obstacles.at(0).id) ||
 			!add(demo, demo.obstacles.at(1).authored, demo.obstacles.at(1).id)) return 1;
-		demo.goal.emplace(demo.world, demo.player);
+		demo.course.emplace(demo.world, demo.player);
 		WNDCLASSW wc{}; wc.style = CS_OWNDC; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
 		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"PhysicsEngineCoreLivePlayer";
 		if (!RegisterClassW(&wc)) return 1;
