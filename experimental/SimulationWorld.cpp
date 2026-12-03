@@ -1,6 +1,7 @@
 #include "SimulationWorld.h"
 #include "physics/Sphere.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -68,6 +69,48 @@ bool resolveContact(SphereBody& first, SphereBody& second, float restitution, fl
 	return true;
 }
 
+bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, float bounceThreshold)
+{
+	if (sphere.isStatic) return true;
+	std::array<double, 3> normal{};
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double center = sphere.position[axis];
+		const double closest = (std::max)(static_cast<double>(box.minimum[axis]),
+			(std::min)(center, static_cast<double>(box.maximum[axis])));
+		normal[axis] = center - closest;
+		distanceSquared += normal[axis] * normal[axis];
+	}
+	const double radius = sphere.radius;
+	if (distanceSquared > radius * radius) return true;
+	double penetration;
+	if (distanceSquared > 0.0) {
+		const double distance = std::sqrt(distanceSquared);
+		for (double& value : normal) value /= distance;
+		penetration = radius - distance;
+	} else {
+		double nearest = std::numeric_limits<double>::infinity();
+		std::size_t selected = 0;
+		double sign = -1.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double lower = static_cast<double>(sphere.position[axis]) - box.minimum[axis];
+			const double upper = static_cast<double>(box.maximum[axis]) - sphere.position[axis];
+			if (lower < nearest) { nearest = lower; selected = axis; sign = -1.0; }
+			if (upper < nearest) { nearest = upper; selected = axis; sign = 1.0; }
+		}
+		normal = {}; normal[selected] = sign; penetration = nearest + radius;
+	}
+	double speed = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) speed += sphere.velocity[axis] * normal[axis];
+	const double bounce = -speed >= bounceThreshold ? restitution : 0.0;
+	const double correction = speed < 0.0 ? -(1.0 + bounce) * speed : 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		if (!storeFloat(static_cast<double>(sphere.position[axis]) + penetration * normal[axis], sphere.position[axis]) ||
+			!storeFloat(static_cast<double>(sphere.velocity[axis]) + correction * normal[axis], sphere.velocity[axis])) return false;
+	}
+	return true;
+}
+
 }
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
@@ -81,16 +124,54 @@ SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, s
 		throw std::invalid_argument("Invalid simulation timestep, gravity, contact iterations, restitution, or bounce threshold");
 	}
 	bodies_.reserve(capacity_);
+	boxes_.reserve(capacity_);
 	staged_.reserve(capacity_);
 }
 
 BodyId SimulationWorld::addSphere(const SphereBody& body)
 {
-	if (!validBody(body) || bodies_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
+	if (!validBody(body) || bodies_.size() + boxes_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
 	const BodyId id = nextId_;
 	bodies_.push_back({id, body});
 	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
 	return id;
+}
+
+BodyId SimulationWorld::addStaticBox(const StaticBox& box)
+{
+	if (!finiteVector(box.minimum) || !finiteVector(box.maximum) || bodies_.size() + boxes_.size() >= capacity_ || nextId_ == invalidBodyId)
+		return invalidBodyId;
+	for (std::size_t axis = 0; axis < 3; ++axis) if (box.minimum[axis] >= box.maximum[axis]) return invalidBodyId;
+	const BodyId id = nextId_;
+	boxes_.push_back({id, box});
+	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
+	return id;
+}
+
+bool SimulationWorld::getStaticBox(BodyId id, StaticBox& box) const
+{
+	for (const BoxEntry& entry : boxes_) if (entry.id == id) { box = entry.box; return true; }
+	return false;
+}
+
+bool SimulationWorld::copyStaticBoxes(BoxSnapshot* results, std::size_t resultCapacity, std::size_t& totalBoxes) const
+{
+	if (resultCapacity != 0 && results == nullptr) return false;
+	std::size_t count = 0;
+	for (const BoxEntry& entry : boxes_) {
+		if (count == resultCapacity) break;
+		results[count++] = {entry.id, entry.box};
+	}
+	totalBoxes = boxes_.size();
+	return true;
+}
+
+bool SimulationWorld::removeStaticBox(BodyId id)
+{
+	for (auto entry = boxes_.begin(); entry != boxes_.end(); ++entry) {
+		if (entry->id == id) { boxes_.erase(entry); return true; }
+	}
+	return false;
 }
 
 bool SimulationWorld::getSphere(BodyId id, SphereBody& body) const
@@ -369,6 +450,8 @@ bool SimulationWorld::step()
 				if (!resolveContact(staged_[first], staged_[second], restitution_, bounceThreshold_)) return false;
 			}
 		}
+		for (SphereBody& body : staged_)
+			for (const BoxEntry& box : boxes_) if (!resolveBox(body, box.box, restitution_, bounceThreshold_)) return false;
 		for (SphereBody& body : staged_) {
 			if (!body.isStatic && body.position[1] <= body.radius) {
 				body.position[1] = body.radius;
@@ -391,7 +474,7 @@ WorldConfiguration SimulationWorld::configuration() const noexcept
 
 std::size_t SimulationWorld::bodyCount() const noexcept
 {
-	return bodies_.size();
+	return bodies_.size() + boxes_.size();
 }
 
 std::uint64_t SimulationWorld::stepCount() const noexcept

@@ -23,6 +23,16 @@ struct SphereSnapshot {
 	SphereBody body;
 };
 
+struct StaticBox {
+	std::array<float, 3> minimum;
+	std::array<float, 3> maximum;
+};
+
+struct BoxSnapshot {
+	BodyId id;
+	StaticBox box;
+};
+
 struct SphereOverlapPair {
 	BodyId first;
 	BodyId second;
@@ -65,6 +75,10 @@ public:
 	SimulationWorld& operator=(SimulationWorld&&) = delete;
 
 	BodyId addSphere(const SphereBody& body);
+	BodyId addStaticBox(const StaticBox& box);
+	bool getStaticBox(BodyId id, StaticBox& box) const;
+	bool copyStaticBoxes(BoxSnapshot* results, std::size_t resultCapacity, std::size_t& totalBoxes) const;
+	bool removeStaticBox(BodyId id);
 	bool getSphere(BodyId id, SphereBody& body) const;
 	bool copySpheres(SphereSnapshot* results, std::size_t resultCapacity, std::size_t& totalBodies) const;
 	bool querySphere(const std::array<float, 3>& center, float radius,
@@ -95,6 +109,10 @@ private:
 		BodyId id;
 		SphereBody body;
 	};
+	struct BoxEntry {
+		BodyId id;
+		StaticBox box;
+	};
 
 	bool advance(const SphereBody& current, SphereBody& next) const;
 
@@ -107,6 +125,7 @@ private:
 	BodyId nextId_ = 1;
 	std::uint64_t stepCount_ = 0;
 	std::vector<Entry> bodies_;
+	std::vector<BoxEntry> boxes_;
 	std::vector<SphereBody> staged_;
 };
 

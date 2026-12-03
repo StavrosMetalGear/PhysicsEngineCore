@@ -1,5 +1,7 @@
 # Experimental replay format v1
 
+Versions 1 and 2 do not represent static box additions, removals or snapshots. A world that has used boxes is outside this replay format, even after removal; recording only its sphere commands silently loses ID history and possibly contact effects. Do not use these recorders for such worlds. A future version must explicitly encode and validate box lifecycle and snapshots.
+
 This host-side debugging format starts with a newly constructed empty `SimulationWorld` at tick zero and ID 1. It is not a checkpoint, installed API, untrusted-network protocol, or cross-build/platform determinism guarantee. Use the same executable build, floating-point environment and assets; format version alone does not establish build compatibility.
 
 The input is ASCII tokens separated by whitespace, bounded to 1 MiB, 10,000 events, 4,096 bodies, and a capacity times event count of at most 1,000,000 snapshot slots. Integers are unsigned decimal; float fields are exactly eight hexadecimal digits encoding an IEEE-754 binary32 bit pattern (including signed zero), not locale-dependent decimal. Non-finite float values are rejected. The writer emits one event per line; the reader also accepts other whitespace and rejects trailing tokens. Version 1 schema:

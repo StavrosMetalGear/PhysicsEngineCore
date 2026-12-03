@@ -23,6 +23,8 @@ inline Result guardedStep(SimulationWorld& world, const Chunk& chunk, BodyId pla
 	if (!std::numeric_limits<float>::is_iec559 || std::fegetround() != FE_TONEAREST) return Result::Paused;
 	const WorldConfiguration config = world.configuration();
 	if (config.gravity != std::array<float, 3>{0.0f, 0.0f, 0.0f}) return Result::Paused;
+	std::size_t boxCount = 0;
+	if (!world.copyStaticBoxes(nullptr, 0, boxCount) || boxCount != 0) return Result::Paused;
 	std::array<SphereSnapshot, 16> snapshot{};
 	std::size_t count = 0;
 	if (!world.copySpheres(snapshot.data(), snapshot.size(), count) || count > snapshot.size()) return Result::Paused;
