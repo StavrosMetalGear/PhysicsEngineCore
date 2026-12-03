@@ -17,6 +17,8 @@ public:
 	std::size_t progress() const { return progress_; }
 	bool completed() const { return progress_ == courseRegions.size(); }
 	void reset() { progress_ = 0; }
+	bool owns(const SimulationWorld& world, BodyId player) const { return owner_ == &world && player_ == player; }
+	void replacePlayer(BodyId player) { player_ = player; reset(); }
 
 	TickResult tick(SimulationWorld& world, int x, int z, bool paused,
 		Observer observer = nullptr, void* context = nullptr)

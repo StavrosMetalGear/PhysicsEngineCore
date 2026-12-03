@@ -2,6 +2,7 @@
 #include "simulation_player_recording.h"
 #include "simulation_player_obstacle.h"
 #include "simulation_player_course.h"
+#include "simulation_player_respawn.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -25,9 +26,9 @@ constexpr float fixedStep = 1.0f / 60.0f;
 constexpr double pi = 3.14159265358979323846;
 
 struct Demo {
-	SimulationWorld world{3, fixedStep, {0.0f, -9.81f, 0.0f}, 4};
+	SimulationWorld world{4, fixedStep, {0.0f, -9.81f, 0.0f}, 4};
 	simulation_player::Recording recording{world.configuration()};
-	BodyId player = invalidBodyId;
+	simulation_player::PlayerMapping player{&world, invalidBodyId};
 	std::optional<simulation_player::Course> course;
 	simulation_player::ObstacleSelection obstacles{{{
 		{&world, {{0.0f, 0.8f, -2.0f}, {}, 0.8f, true}, invalidBodyId},
@@ -109,11 +110,11 @@ bool render(HWND window, Demo& demo)
 		}
 		glEnd();
 	}
-	SphereSnapshot bodies[3]{}; std::size_t count = 0;
-	if (!demo.world.copySpheres(bodies, 3, count) || count > 3) return false;
+	SphereSnapshot bodies[4]{}; std::size_t count = 0;
+	if (!demo.world.copySpheres(bodies, 4, count) || count > 4) return false;
 	for (std::size_t i = 0; i < count; ++i) {
 		const auto& b = bodies[i].body;
-		if (bodies[i].id == demo.player) glColor3f(0.12f, 0.35f, 0.92f); else glColor3f(0.72f, 0.27f, 0.16f);
+		if (bodies[i].id == demo.player.id) glColor3f(0.12f, 0.35f, 0.92f); else glColor3f(0.72f, 0.27f, 0.16f);
 		glBegin(GL_TRIANGLE_FAN); glVertex3f(b.position[0], b.position[1] + b.radius, b.position[2]);
 		for (int j = 0; j <= 32; ++j) {
 			const double angle = 2.0 * pi * j / 32;
@@ -144,7 +145,7 @@ void title(HWND window, const Demo& demo)
 	text += demo.course->completed() ? L" | COURSE COMPLETE" : L" | next cyan region";
 	text += L" (" + std::to_wstring(demo.course->progress()) + L"/3)";
 	text += L" | "; text += demo.feedback;
-	text += L" | 1/2 select, O toggle, P pause, R reset, WASD, Esc";
+	text += L" | 1/2 select, O toggle, P pause, R reset, T respawn, WASD, Esc";
 	SetWindowTextW(window, text.c_str());
 }
 
@@ -197,6 +198,26 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		demo->failed = true; MessageBoxW(window, L"Update or recording failed; closing.", L"Player demo", MB_OK | MB_ICONERROR); DestroyWindow(window); return 0;
 	case WM_KEYDOWN:
 		if (wParam == VK_ESCAPE) DestroyWindow(window);
+		else if (wParam == 'T' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
+			try {
+				const auto result = simulation_player::respawn(demo->world, demo->player, *demo->course, demo->recording);
+				if (!demo->recording.good() || result == simulation_player::RespawnResult::RollbackFailed)
+					throw std::runtime_error("respawn recording or rollback failed");
+				switch (result) {
+				case simulation_player::RespawnResult::Respawned: demo->feedback = L"respawned; course reset"; demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now(); break;
+				case simulation_player::RespawnResult::Blocked: demo->feedback = L"respawn blocked"; break;
+				case simulation_player::RespawnResult::Stale: demo->feedback = L"respawn stale player"; break;
+				case simulation_player::RespawnResult::WrongWorld: demo->feedback = L"respawn wrong world"; break;
+				case simulation_player::RespawnResult::RecordingFull: demo->feedback = L"respawn recording full"; break;
+				case simulation_player::RespawnResult::AddFailed: demo->feedback = L"respawn add failed"; break;
+				case simulation_player::RespawnResult::RemoveFailed: demo->feedback = L"respawn rolled back"; break;
+				case simulation_player::RespawnResult::RollbackFailed: break;
+				}
+				title(window, *demo); InvalidateRect(window, nullptr, FALSE);
+			} catch (const std::exception&) {
+				demo->failed = true; MessageBoxW(window, L"Respawn failed unexpectedly; closing.", L"Player demo", MB_OK | MB_ICONERROR); DestroyWindow(window);
+			}
+		}
 		else if (wParam == 'R' && !(lParam & (static_cast<LPARAM>(1) << 30)) && !demo->full) {
 			demo->course->reset(); demo->accumulator = 0; demo->previous = std::chrono::steady_clock::now();
 			demo->feedback = L"course reset"; title(window, *demo); InvalidateRect(window, nullptr, FALSE);
@@ -246,10 +267,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		if (!argv) return 1;
 		if (argc > 2) { LocalFree(argv); MessageBoxW(nullptr, L"Usage: simulation_live_player [new replay path]", L"Player demo", MB_OK); return 1; }
 		Demo demo; if (argc == 2) demo.path = argv[1]; LocalFree(argv);
-		if (!add(demo, {{0.0f, 0.5f, 2.0f}, {}, 0.5f}, demo.player) ||
+		if (!add(demo, simulation_player::playerSpawn, demo.player.id) ||
 			!add(demo, demo.obstacles.at(0).authored, demo.obstacles.at(0).id) ||
 			!add(demo, demo.obstacles.at(1).authored, demo.obstacles.at(1).id)) return 1;
-		demo.course.emplace(demo.world, demo.player);
+		demo.course.emplace(demo.world, demo.player.id);
 		WNDCLASSW wc{}; wc.style = CS_OWNDC; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
 		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"PhysicsEngineCoreLivePlayer";
 		if (!RegisterClassW(&wc)) return 1;
