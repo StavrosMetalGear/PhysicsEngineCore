@@ -85,6 +85,13 @@ struct BroadphaseConfiguration {
 	bool enabled = false;
 };
 
+// Infinite Y=0 floor plane, fixed at construction. Enabled by default (unchanged behaviour).
+// When disabled there is no floor clamp in integration or in the contact iterations, and the floor
+// and scene segment queries never report a floor hit. Replay v1/v2 reject a floor-disabled world.
+struct FloorConfiguration {
+	bool enabled = true;
+};
+
 struct WorldConfiguration {
 	std::size_t capacity;
 	float fixedStepSeconds;
@@ -94,13 +101,14 @@ struct WorldConfiguration {
 	float bounceThreshold;
 	SleepConfiguration sleep{};
 	BroadphaseConfiguration broadphase{};
+	FloorConfiguration floor{};
 };
 
 class SimulationWorld {
 public:
 	SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
 		unsigned int contactIterations = 1, float restitution = 0.0f, float bounceThreshold = 0.0f,
-		SleepConfiguration sleep = {}, BroadphaseConfiguration broadphase = {});
+		SleepConfiguration sleep = {}, BroadphaseConfiguration broadphase = {}, FloorConfiguration floor = {});
 	SimulationWorld(const SimulationWorld&) = delete;
 	SimulationWorld& operator=(const SimulationWorld&) = delete;
 	SimulationWorld(SimulationWorld&&) = delete;
@@ -187,6 +195,7 @@ private:
 	float bounceThreshold_;
 	SleepConfiguration sleep_;
 	BroadphaseConfiguration broadphase_;
+	FloorConfiguration floor_;
 	BodyId nextId_ = 1;
 	std::uint64_t stepCount_ = 0;
 	std::vector<Entry> bodies_;

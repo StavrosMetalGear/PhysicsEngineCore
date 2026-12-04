@@ -129,7 +129,9 @@ instead of 4, from the three candidate buffers reserved at construction.
 The brute-force times in this run are higher than the baseline section above: (a) 48.6
 vs 42.7 us/step, (b) 1176 vs 1031, and (c) 36.8 vs 33.6. Workload (c) barely exercises
 the pair loop, and an earlier rerun of this build gave brute-force medians between 47 and
-55 us/step for (a). The difference is therefore attributed to run-to-run machine variance,
-but that is not proven. The default brute-force loop is textually unchanged apart from the
-new branch that selects it. Compare the two modes from the same run rather than across
-sections. Results from a single machine say nothing about other CPUs, compilers or Android.
+55 us/step for (a). Between the baseline and this run, the brute-force path changed: P17-004
+added sleep-state branches inside the pair loop (guarded by sleepEnabled) and a SleepState
+field to each stored body, enlarging the per-body stride. The brute-force slowdown (a 42.7
+-> 48.6, b 1031 -> 1176, c 33.6 -> 36.8 us/step) may come from these changes or from
+machine variance; no A/B measurement has been made, so it is not attributed. Compare the
+two modes from the same run rather than across sections. Results from a single machine say nothing about other CPUs, compilers or Android.

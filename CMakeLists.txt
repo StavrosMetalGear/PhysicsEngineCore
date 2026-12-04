@@ -558,6 +558,24 @@ add_executable(test_simulation_broadphase_differential tests/test_simulation_bro
 target_link_libraries(test_simulation_broadphase_differential PRIVATE phase17_replay_example)
 add_test(NAME test_simulation_broadphase_differential COMMAND test_simulation_broadphase_differential)
 
+add_executable(test_simulation_floor_option tests/test_simulation_floor_option.cpp)
+target_link_libraries(test_simulation_floor_option PRIVATE phase17_replay_example)
+add_test(NAME test_simulation_floor_option COMMAND test_simulation_floor_option)
+
+# Phase 23 Milestone M1: Blender-authored street segment (GLB reader is host-side, C++17 only).
+add_library(street_asset STATIC examples/street_asset.cpp)
+target_link_libraries(street_asset PUBLIC phase17_simulation_world)
+
+add_executable(test_street_segment tests/test_street_segment.cpp)
+target_link_libraries(test_street_segment PRIVATE street_asset)
+target_compile_definitions(test_street_segment PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_street_segment COMMAND test_street_segment)
+
+add_executable(test_street_demo_camera tests/test_street_demo_camera.cpp)
+target_include_directories(test_street_demo_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME test_street_demo_camera COMMAND test_street_demo_camera)
+
 add_executable(test_simulation_force tests/test_simulation_force.cpp)
 target_link_libraries(test_simulation_force PRIVATE phase17_simulation_world)
 add_test(NAME test_simulation_force COMMAND test_simulation_force)
@@ -648,6 +666,10 @@ if(WIN32)
     target_link_libraries(simulation_live_player PRIVATE phase17_replay_example user32 gdi32 opengl32 shell32)
     add_executable(simulation_replay_viewer WIN32 examples/simulation_replay_viewer.cpp)
     target_link_libraries(simulation_replay_viewer PRIVATE phase17_replay_example user32 gdi32 opengl32 shell32)
+    add_executable(street_demo WIN32 examples/street_demo.cpp)
+    target_link_libraries(street_demo PRIVATE street_asset user32 gdi32 opengl32)
+    target_compile_definitions(street_demo PRIVATE
+        STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
 endif()
 
 add_executable(test_engine_integration tests/test_engine_integration.cpp)

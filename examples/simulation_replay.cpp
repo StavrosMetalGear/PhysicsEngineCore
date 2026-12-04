@@ -21,6 +21,9 @@ bool validConfig(const WorldConfiguration& c)
 	// Nor do they record the contact filter; a broadphase-enabled configuration is rejected rather
 	// than silently decoded as brute force.
 	if (c.broadphase.enabled) return false;
+	// Nor do they record the floor setting; a floor-disabled configuration is rejected and decoded
+	// logs always have the default Y=0 floor enabled.
+	if (!c.floor.enabled) return false;
 	if (c.capacity > maxBodies || !std::isfinite(c.fixedStepSeconds) || c.fixedStepSeconds <= 0.0f ||
 		c.contactIterations == 0 || c.contactIterations > 32 || !std::isfinite(c.restitution) ||
 		c.restitution < 0.0f || c.restitution > 1.0f || !std::isfinite(c.bounceThreshold) || c.bounceThreshold < 0.0f) return false;

@@ -163,9 +163,9 @@ bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, flo
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
 	unsigned int contactIterations, float restitution, float bounceThreshold, SleepConfiguration sleep,
-	BroadphaseConfiguration broadphase)
+	BroadphaseConfiguration broadphase, FloorConfiguration floor)
 	: capacity_(capacity), fixedStepSeconds_(fixedStepSeconds), gravity_(gravity), contactIterations_(contactIterations),
-	  restitution_(restitution), bounceThreshold_(bounceThreshold), sleep_(sleep), broadphase_(broadphase)
+	  restitution_(restitution), bounceThreshold_(bounceThreshold), sleep_(sleep), broadphase_(broadphase), floor_(floor)
 {
 	if (!std::isfinite(sleep_.linearSpeedThreshold) || sleep_.linearSpeedThreshold < 0.0f || sleep_.requiredSteps == 0) {
 		throw std::invalid_argument("Invalid sleep speed threshold or required step count");
@@ -486,7 +486,9 @@ bool SimulationWorld::queryFloorSegment(const std::array<float, 3>& start, const
 {
 	if (!finiteVector(start) || !finiteVector(end)) return false;
 	FloorSegmentHit result{false, 0.0f};
-	if (start[1] <= 0.0f) {
+	if (!floor_.enabled) {
+		// No floor plane: never a hit.
+	} else if (start[1] <= 0.0f) {
 		result.hit = true;
 	} else if (end[1] <= 0.0f) {
 		result.hit = true;
@@ -655,7 +657,7 @@ bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 		next.position[axis] += next.velocity[axis] * fixedStepSeconds_;
 	}
 	if (!finiteVector(next.position) || !finiteVector(next.velocity)) return false;
-	if (next.position[1] <= next.radius) {
+	if (floor_.enabled && next.position[1] <= next.radius) {
 		next.position[1] = next.radius;
 		if (next.velocity[1] < 0.0f)
 			next.velocity[1] = -next.velocity[1] >= bounceThreshold_ ? -next.velocity[1] * restitution_ : 0.0f;
@@ -814,7 +816,7 @@ bool SimulationWorld::step()
 		for (std::size_t index = 0; index < staged_.size(); ++index) {
 			if (sleepEnabled && stagedSleep_[index].sleeping) continue;
 			SphereBody& body = staged_[index];
-			if (!body.isStatic && body.position[1] <= body.radius) {
+			if (floor_.enabled && !body.isStatic && body.position[1] <= body.radius) {
 				body.position[1] = body.radius;
 				if (body.velocity[1] < 0.0f)
 					body.velocity[1] = -body.velocity[1] >= bounceThreshold_ ? -body.velocity[1] * restitution_ : 0.0f;
@@ -851,7 +853,7 @@ bool SimulationWorld::step()
 
 WorldConfiguration SimulationWorld::configuration() const noexcept
 {
-	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_, bounceThreshold_, sleep_, broadphase_};
+	return {capacity_, fixedStepSeconds_, gravity_, contactIterations_, restitution_, bounceThreshold_, sleep_, broadphase_, floor_};
 }
 
 std::size_t SimulationWorld::bodyCount() const noexcept

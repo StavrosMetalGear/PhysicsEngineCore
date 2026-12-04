@@ -270,6 +270,36 @@ also checks replay rejection. Disabling either the re-gather or the widening mak
 `simulation_world_benchmark` runs every workload in both modes and fails if their final
 checksums differ.
 
+## Floor setting (opt-in)
+
+Phase 23 Milestone M1. `FloorConfiguration{enabled}` is the optional last constructor
+argument (after `BroadphaseConfiguration`) and is returned as `WorldConfiguration::floor`.
+It is **enabled by default**: the infinite Y=0 floor plane listed under world-owned state
+above is unchanged unless a host opts out.
+
+With `enabled = false`:
+
+- Integration (`advance`) does not clamp a sphere to `y = radius` and does not reflect or
+  zero its downward velocity.
+- The per-iteration floor pass after the box contacts is skipped.
+- `queryFloorSegment` succeeds with `hit = false` for any finite segment;
+  `querySceneSegment` and `queryFullSceneSegment` never report `Floor`, but still report
+  spheres and boxes.
+- Sphere-sphere contacts, sphere-box contacts, sleeping and the broadphase are unchanged.
+
+Limits:
+
+- There is no kill plane. Unsupported dynamic spheres fall forever until their state is
+  no longer finite and `step` fails; the host must remove or respawn them.
+- Replay v1 and v2 do not record the setting; `write` and `replay` reject a
+  floor-disabled configuration, and `read` always decodes the floor as enabled.
+
+Evidence: CTest `test_simulation_floor_option` (default reported enabled, a floor-disabled
+sphere falls below Y=0, a floor-disabled sphere rests on a static box, segment queries,
+replay rejection) and CTest `test_street_segment`, which loads the Blender-authored street
+segment and checks that the disabled floor is what lets a sphere beyond the road fall.
+The asset convention is documented in [assets/street/README.md](../assets/street/README.md).
+
 ## Deferred domains
 
 Particles, fluids and mixed-domain coupling (electrodynamics, quantum, thermodynamics,

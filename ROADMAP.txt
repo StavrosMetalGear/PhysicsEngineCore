@@ -64,6 +64,40 @@ Architecture summary
 - main.cpp is a smoke/example executable, not yet a comprehensive integration test.
 - tests/ contains focused executable tests for the collision subsystem.
 
+Product direction (recorded 2026-12-04)
+---------------------------------------
+This section records the maintainer's long-term direction. It guides priorities; it is
+not evidence that any of it exists. Items marked future are not active work.
+
+- Reusable runtime: a C++ physics and world-simulation runtime that is usable without
+  rendering, windowing, input, asset loading or ImGui, and is built and tested headless.
+  Today this is the experimental Phase 17 world: spheres, immutable axis-aligned static
+  boxes and an always-present infinite Y=0 floor.
+- Standalone application: a separate OpenGL host that owns the window, renderer, camera,
+  input, asset loading and gameplay, loads Blender-authored maps, and drives the runtime
+  only through its public interface. Rendering and asset code stay out of the runtime
+  library, consistent with Phase 22.
+- Scientific libraries: reuse computations from the sibling repositories where they are
+  useful to the world, through their UI-free static targets and C APIs, never through
+  their ImGui front ends. Actual repository and target names: ClassicalMechanicsCore
+  (ClassicalPhysics), ThermodynamicsCore (ThermoPhysics), QuantumCore (QuantumPhysics),
+  ElectrodynamicsCore (EMPhysics), FluidDynamicsCore (FluidDynamicsPhysics); NuclearCore,
+  OpticsCore and SolidStateCore are also aggregated. None is needed by the first scene.
+- Long-term content: roads, buildings, people and vehicles. These need capabilities that
+  do not exist yet (rotation, more shapes, mesh or heightfield static geometry, kinematic
+  bodies, a character controller and a vehicle model), each with reference tests first.
+- Future host integrations (Godot, Unreal): the engine simulates selected objects inside
+  the host's map, alongside the host's own physics. Exactly one system controls each
+  object's movement per physics tick (engine-dynamic, host-kinematic, static or
+  host-only). The host owns its scene objects, rendering, input and unit/axis conversion.
+- Platforms: Windows (current), Linux and Android. Headless runtime ports come before
+  graphical application ports.
+- Priorities: first, a correct working engine and playable demonstrations; second,
+  lightweight execution. Allocation and copying are measured per operation (stepping,
+  commands, result access, queries, transfer to the renderer or host), never assumed.
+- Future milestones, not active: platform ports, Godot/Unreal plugins, rigid-body
+  rotation and vehicle physics (see "FUTURE MILESTONES" under Phase 23).
+
 Phases and ordered work
 -----------------------
 
@@ -75,6 +109,10 @@ minimum collision correctness needed by Phase 17 first, and measure Phase 10.5
 workloads before performance optimization in Phase 15. Phase 10.5 and Phase 11
 remain STARTED, not completed; revisit their open work before making release or
 compatibility promises. Keep build and correctness tests running throughout.
+
+Amendment (2026-12-04, maintainer-approved): the next active work is the Phase 17
+record correction, then Phase 23 MILESTONE M1 (Blender street demo). The relative
+order of the remaining phases above is unchanged.
 
 PHASE 1 - Establish a reproducible build foundation
 Goal: Anyone can configure the project without editing source paths.
@@ -445,7 +483,7 @@ FIRST VERTICAL SLICE (implemented as an experimental prototype; see STATUS)
 - Design repeatable PC workloads and measure before optimization. Target bounded,
   low-allocation steady-state behavior where feasible; verify, do not assume it.
 
-STATUS: LOCALLY VALIDATED (experimental prototype)
+STATUS: STARTED (experimental prototype; items 158-161 partial pending maintainer review)
 - The world is experimental/SimulationWorld.{h,cpp}, built only as the build-tree
   static target phase17_simulation_world. It is not installed, not part of the
   PhysicsEngine library or its C API, and has no compatibility guarantee.
@@ -461,27 +499,75 @@ STATUS: LOCALLY VALIDATED (experimental prototype)
 - 157: PHASE17_DESIGN.md "Units, conventions and stability limits"; CTest
   test_simulation_stability checks the guidance bound and one tunneling case. The
   bound is guidance and is not enforced.
-- 158: SimulationWorld::step with staged commit; test_simulation_world,
-  test_simulation_contacts, test_simulation_replay.
-- 159: stable 64-bit world-local BodyIds; opt-in sort-and-sweep sphere-pair candidate
-  filter, compared bitwise with brute force by test_simulation_broadphase_differential
-  on specific scenes. include/physics/Broadphase.h and Narrowphase.h are not used
-  directly. Before/after PC timings are in PERFORMANCE_BASELINE.md.
-- 160: gravity and contacts (test_simulation_world, test_simulation_contacts),
-  opt-in sleeping (test_simulation_sleeping), removal while iterating a copied
-  overlap-pair list between steps (test_simulation_pair_lifecycle) and removal that
-  preserves the remaining bodies (test_simulation_world). Removal happens only
-  between steps; there is no removal inside step().
-- 161: experimental/REPLAY_FORMAT.md v1/v2 for sphere worlds; test_simulation_replay,
-  test_simulation_replay_format, test_simulation_replay_recovery. Box worlds, sleeping
-  and the broadphase setting are outside v1/v2 and are rejected or documented.
+- 158: PARTIAL (pending maintainer review)
+  Original: "158. Implement a minimal deterministic world loop using existing collision
+  primitives."
+  Satisfies: SimulationWorld::step() (experimental/SimulationWorld.cpp) with staged
+  commit and same-build determinism; test_simulation_world, test_simulation_contacts,
+  test_simulation_replay, and the two-run comparison in test_simulation_sleeping.
+  Partial: step() uses its own sphere-sphere and sphere-box contact math. The existing
+  include/physics primitives (Sphere::intersects, intersects_aabb_sphere) are used
+  only by the query functions and return booleans without contact normal or depth.
+  "Deterministic" is unscoped in the item.
+  Proposed clarification (not adopted; maintainer review): "using existing collision
+  primitives for overlap classification where they provide what the loop needs;
+  contact normal and depth remain in the world until Phase 14 item 125 provides a
+  contact result type; determinism means same build and same inputs".
+- 159: PARTIAL (pending maintainer review)
+  Original: "159. Add broadphase/narrowphase integration with stable entity
+  identifiers."
+  Satisfies: stable 64-bit world-local BodyIds; opt-in sort-and-sweep sphere-pair
+  candidate filter, checked bitwise against brute force by
+  test_simulation_broadphase_differential; the exact per-pair predicate acts as the
+  narrowphase. Before/after PC timings are in PERFORMANCE_BASELINE.md.
+  Partial: sphere-box contacts are not filtered; the broadphase is opt-in and off by
+  default; there is no shape-pair narrowphase dispatch. The item's wording does not
+  require include/physics/Broadphase.h or Narrowphase.h, and they are not used
+  directly.
+  Proposed clarification (not adopted; maintainer review): "for the supported shape
+  pairs; narrowphase is the exact per-pair test", with static-geometry filtering
+  deferred to Phase 22 item 201.
+- 160: PARTIAL (pending maintainer review)
+  Original: "160. Add integration tests for gravity, contacts, sleeping, and removal
+  during iteration."
+  Satisfies: gravity (test_simulation_world), contacts (test_simulation_contacts),
+  opt-in sleeping (test_simulation_sleeping), removal between steps while iterating
+  copied snapshots and overlap-pair lists (test_simulation_world,
+  test_simulation_pair_lifecycle, test_simulation_sleeping).
+  Partial: removal is tested only between steps; test_simulation_pair_lifecycle
+  removes only static spheres; mutation during step() is unsupported by design and no
+  in-step callbacks exist.
+  Proposed clarification (not adopted; maintainer review): "removal while iterating
+  world results (snapshots, overlap pairs, query results) between steps; removal from
+  inside step() is unsupported until contact events exist, at which point removal
+  must be deferred until after the step".
+- 161: PARTIAL (pending maintainer review)
+  Original: "161. Define serialization and replay requirements for deterministic
+  debugging."
+  Satisfies: experimental/REPLAY_FORMAT.md v1/v2 for sphere worlds;
+  test_simulation_replay, test_simulation_replay_format,
+  test_simulation_replay_recovery. Sleeping and broadphase configurations are
+  rejected.
+  Partial: no requirements are stated for box lifecycle and IDs, sleeping, the
+  broadphase flag, impulses, forces, teleports or build identity. The item asks to
+  define requirements, not to implement a complete checkpoint format.
+  Proposed clarification (not adopted; maintainer review): a v3 requirements list
+  covering box lifecycle and IDs, sleeping, the broadphase flag, impulses, forces,
+  teleports and build identity, with implementation deferred until a milestone
+  needs it.
 - 162: separate phase17_simulation_world target; no installed header, C API or API/ABI
   baseline was changed.
 - Vertical slice measurement: examples/simulation_world_benchmark.cpp (CTest smoke
   simulation_world_benchmark_smoke, no timing gate) with three seeded workloads; one
   Windows/MSVC x64 Release machine only, recorded in PERFORMANCE_BASELINE.md.
+- Verification (M1-001, 2026-12-04): HEAD 92d5567 plus uncommitted documentation
+  edits; CMake 3.31.5 (C:\mingw64\bin\cmake.exe, first on PATH), Ninja 1.12.1
+  (C:\mingw64\bin\ninja.exe), MSVC cl 19.51.36260 x64; cmake --fresh configure PASS,
+  --clean-first Release build PASS (236/236 steps); CTest 90/90 passed, 0 failed.
 
 REMAINING
+- Maintainer review of the proposed clarifications for items 158-161 (not adopted);
+  until then those items stay PARTIAL.
 - Android measurements and any cross-platform or cross-compiler determinism evidence.
 - Replay of box worlds, sleeping and broadphase settings (a new format version).
 - Shapes beyond spheres and static AABBs, dynamic boxes, rotation, friction, CCD and
@@ -493,6 +579,78 @@ PHASE 17 CHECKPOINT
 -------------------
 A minimal deterministic simulation world can be created, stepped, tested, and consumed
 without requiring callers to assemble internal collision and scheduling details manually.
+
+PHASE 23 - Standalone application and authored content
+-------------------------------------------------------
+Goal: Show the reusable runtime inside a standalone OpenGL application that loads
+Blender-authored content, without adding rendering or asset code to the runtime library.
+
+208. Define a Blender export convention: binary glTF (.glb) from Blender's built-in
+     exporter with +Y up and meters, collision proxies as separate axis-aligned box
+     objects named COL_*, and loader rejection of unsupported proxy transforms.
+209. Create a small editable Blender street segment and its exported .glb, generated
+     reproducibly by a committed Blender script.
+210. Load the collision proxies into the simulation world as static boxes, on the host side.
+211. Add an opt-in way to disable the infinite Y=0 floor; the floor stays enabled by default.
+212. Add a headless CTest using the included .glb that proves bodies collide with the
+     authored geometry rather than with the floor.
+213. Deliver a Windows OpenGL demo that loads the same .glb, draws the scene and the
+     simulated spheres, and provides a movable camera, reset, drop and quit controls.
+214. Record automated results and manual visual verification separately; a visual check
+     stays pending until a person has observed the window.
+
+MILESTONE M1 - Blender street demo (next active work after the Phase 17 record correction)
+- One raised road slab and one building beside it, authored in Blender, with collision
+  boxes COL_Road and COL_Building, committed as an editable .blend and its exported .glb.
+- The world runs with the floor disabled. A sphere dropped above the road settles at the
+  road-top height plus its radius, and a collision query identifies COL_Road. A second
+  sphere dropped beyond the road edge falls below Y=0.
+- A Windows OpenGL 1.1 executable, reusing the existing Win32/WGL demo code, draws simple
+  colored boxes for the road and building from the loaded asset and the spheres from
+  their simulated positions.
+- Out of scope for M1: textured or arbitrary meshes, rotated colliders, non-box collision
+  shapes, replay of box or floor-disabled worlds, other platforms, and performance claims.
+
+MILESTONE M1 CHECKPOINT
+-----------------------
+From the repository root, one command launches the demo, which loads the committed .glb;
+the headless CTest proves the road contact with the floor disabled; and a person has
+recorded what they saw. Automated results and the manual visual check are recorded separately.
+
+STATUS: STARTED (Milestone M1 automated work done; checkpoint not complete)
+- 208-209: assets/street/README.md records the convention; tools/blender/make_street_segment.py
+  (Blender 5.2.2 LTS, headless, factory startup) generates assets/street/street_segment.blend
+  and street_segment.glb.
+- 210: host-side C++17 reader examples/street_asset.{h,cpp} (target street_asset) turns COL_
+  nodes into static boxes; it is not part of the PhysicsEngine library or phase17_simulation_world.
+- 211: FloorConfiguration{false} (opt-in, last SimulationWorld constructor argument); the
+  floor stays enabled by default. Replay v1/v2 reject a floor-disabled world.
+- 212: CTest test_street_segment (with test_simulation_floor_option) proves sphere A rests at
+  y=1.5 on COL_Road and sphere B falls below Y=0 with the floor disabled.
+- 213: examples/street_demo.cpp (WIN32 target street_demo) loads the same .glb; camera math in
+  examples/street_demo_camera.h is checked by CTest test_street_demo_camera. Launch command
+  and expected view: examples/STREET_DEMO.md.
+- Automated results (2026-12-04, MSVC x64 Release, Ninja, out/phase11-c-api): configure+build
+  PASS; CTest 93/93 PASS (new in M1: test_simulation_floor_option, test_street_segment,
+  test_street_demo_camera); launch smoke `street_demo.exe --exit-after-frames 120` exit code 0
+  (exit code only; not a visual check).
+- 214: Manual visual verification: PENDING (not yet observed by a person).
+- REMAINING: a person launches street_demo, compares the window with examples/STREET_DEMO.md
+  and records what they saw; only then can the MILESTONE M1 CHECKPOINT be marked complete.
+
+FUTURE MILESTONES (direction only; not active work)
+- M2: headless runtime on Linux and Android. Configure without the eight sibling
+  repositories, then run the world tests on Linux and on an Android device (Phase 13).
+  QuantumCore's core sources include windows.h through pch.h, which blocks the formula
+  library, not the world, on those platforms.
+- M3: portable window and renderer layer (OpenGL 3.3 core / OpenGL ES 3.0 common subset)
+  on Windows, then Linux, then Android.
+- M4: rigid-body rotation, dynamic boxes, mesh or heightfield static geometry, kinematic
+  bodies and a character controller, then vehicle physics (depends on Phase 14).
+- M5: Godot (GDExtension) and Unreal plugin samples implementing the one-controller-per-
+  object-per-tick rule (extends Phase 20 item 183).
+- Measured allocation and copy requirements for stepping, commands, result access,
+  queries and renderer transfer (Phase 10.5, Phase 15, Phase 22 item 205).
 
 PHASE 14 - Collision accuracy and physical robustness
 ------------------------------------------------------
