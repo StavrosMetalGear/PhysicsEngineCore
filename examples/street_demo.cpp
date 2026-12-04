@@ -6,9 +6,15 @@
 //
 // Limits: experimental prototype; OpenGL 1.1 immediate mode, no shaders; visual boxes are drawn from
 // their bounds only; no cross-platform determinism claim.
+//
+// Milestone M1b: --playground switches to the collision playground (examples/street_playground.h):
+// same window, WGL setup, fixed-step loop, interpolation and drawing helpers; the scene, launch,
+// reset and stepping are the street_playground API that tests/test_street_playground.cpp runs.
+// Without --playground the program behaves as in M1.
 
 #include "examples/street_asset.h"
 #include "examples/street_demo_camera.h"
+#include "examples/street_playground.h"
 #include "experimental/SimulationWorld.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -26,6 +32,7 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <vector>
 
 #ifndef STREET_SEGMENT_GLB_PATH
 #error "STREET_SEGMENT_GLB_PATH must be defined by the build"
@@ -70,6 +77,14 @@ struct Demo {
 	long long exitAfterFrames = -1; // -1: run until Escape or close
 	long long framesRendered = 0;
 	bool failed = false;
+	// Playground mode only (--playground); unused otherwise.
+	bool playground = false;
+	std::unique_ptr<street_playground::Playground> play;
+	std::vector<street_playground::BodyView> playPrevious; // before the last step (interpolation)
+	std::vector<street_playground::BodyView> playCurrent; // after the last step or command
+	float launchSpeed = street_playground::launchSpeedDefault;
+	const char* lastLaunch = "none";
+	long long autoLaunchFrame = -1; // -1: off; otherwise launch once when this frame is rendered
 };
 
 bool spawnA(Demo& demo)
@@ -233,6 +248,153 @@ void drawBall(const std::array<float, 3>& position, float r, float g, float b)
 	glPopMatrix();
 }
 
+// ---- Playground mode (--playground). Scene, launch, reset and stepping are street_playground calls. ----
+
+// Group sphere i uses groupColors[i]; projectiles use projectileColor (not in the group palette).
+constexpr std::array<std::array<float, 3>, street_playground::groupColorCount> groupColors{{
+	{0.90f, 0.15f, 0.15f}, {0.95f, 0.55f, 0.10f}, {0.95f, 0.85f, 0.10f}, {0.45f, 0.85f, 0.15f},
+	{0.10f, 0.65f, 0.30f}, {0.10f, 0.75f, 0.75f}, {0.15f, 0.45f, 0.95f}, {0.35f, 0.20f, 0.85f},
+	{0.60f, 0.35f, 0.15f}, {0.55f, 0.75f, 0.95f}}};
+constexpr std::array<float, 3> projectileColor{0.95f, 0.10f, 0.75f};
+constexpr float sleepingBrightness = 0.4f; // sleeping spheres are drawn at this fraction of their color
+constexpr float groundHalfExtent = street_playground::cullDistance; // spheres beyond it are culled
+constexpr float groundGridSpacing = 2.0f;
+static_assert(street_playground::sphereRadius == sphereRadius, "drawBall draws the playground spheres at sphereRadius");
+
+bool refreshPlaygroundBodies(Demo& demo)
+{
+	return demo.play->bodies(demo.playCurrent);
+}
+
+bool resetPlayground(Demo& demo, std::string& error)
+{
+	demo.playPrevious.clear();
+	demo.playCurrent.clear();
+	if (!demo.play->reset(error)) return false;
+	demo.camera = street_playground::startCamera();
+	demo.lastLaunch = "none";
+	demo.accumulator = 0.0;
+	demo.holdRemaining = 0.0; // no hold: the group is already asleep when the first frame is drawn
+	if (!refreshPlaygroundBodies(demo)) {
+		error = "could not read the playground spheres";
+		return false;
+	}
+	demo.playPrevious = demo.playCurrent;
+	return true;
+}
+
+// The Space action (also used by --auto-launch-frame). Blocked and TooHigh add nothing and are shown
+// in the title; Failed is an error.
+bool launchShot(Demo& demo)
+{
+	switch (demo.play->launch(demo.camera, demo.launchSpeed)) {
+	case street_playground::LaunchResult::Launched: demo.lastLaunch = "launched"; break;
+	case street_playground::LaunchResult::Blocked: demo.lastLaunch = "blocked (start point occupied)"; break;
+	case street_playground::LaunchResult::TooHigh: demo.lastLaunch = "refused (camera too high)"; break;
+	case street_playground::LaunchResult::Failed: return false;
+	}
+	demo.titleTimer = 0.0;
+	return refreshPlaygroundBodies(demo);
+}
+
+bool stepPlayground(Demo& demo)
+{
+	if (!demo.play->step()) return false;
+	demo.playPrevious.swap(demo.playCurrent);
+	return refreshPlaygroundBodies(demo);
+}
+
+void drawGround()
+{
+	const float e = groundHalfExtent;
+	glEnable(GL_POLYGON_OFFSET_FILL);
+	glPolygonOffset(1.0f, 1.0f); // keeps the plane behind the road and building faces that touch Y=0
+	glColor3f(0.48f, 0.58f, 0.42f);
+	glBegin(GL_QUADS);
+	glVertex3f(-e, 0.0f, -e); glVertex3f(-e, 0.0f, e); glVertex3f(e, 0.0f, e); glVertex3f(e, 0.0f, -e);
+	glEnd();
+	glDisable(GL_POLYGON_OFFSET_FILL);
+	glColor3f(0.40f, 0.50f, 0.35f);
+	glBegin(GL_LINES);
+	for (float v = -e; v <= e; v += groundGridSpacing) {
+		glVertex3f(v, 0.0f, -e); glVertex3f(v, 0.0f, e);
+		glVertex3f(-e, 0.0f, v); glVertex3f(e, 0.0f, v);
+	}
+	glEnd();
+}
+
+void drawPlaygroundSpheres(const Demo& demo, float alpha)
+{
+	for (const auto& view : demo.playCurrent) {
+		std::array<float, 3> position = view.body.position;
+		for (const auto& before : demo.playPrevious) {
+			if (before.id != view.id) continue;
+			for (std::size_t i = 0; i < 3; ++i) position[i] = before.body.position[i] + (position[i] - before.body.position[i]) * alpha;
+			break;
+		}
+		const std::array<float, 3>& color = view.role == street_playground::Role::Projectile ? projectileColor : groupColors[view.colorIndex];
+		const float brightness = view.sleeping ? sleepingBrightness : 1.0f;
+		drawBall(position, color[0] * brightness, color[1] * brightness, color[2] * brightness);
+	}
+}
+
+// Screen-space crosshair at the window center (the launch direction), drawn after the 3D scene.
+void drawCrosshair(int width, int height)
+{
+	glMatrixMode(GL_PROJECTION);
+	glLoadIdentity();
+	glOrtho(0.0, width, 0.0, height, -1.0, 1.0);
+	glMatrixMode(GL_MODELVIEW);
+	glLoadIdentity();
+	glDisable(GL_DEPTH_TEST);
+	const float cx = width / 2.0f;
+	const float cy = height / 2.0f;
+	constexpr float arm = 10.0f;
+	constexpr float gap = 3.0f;
+	glLineWidth(2.0f);
+	glColor3f(0.05f, 0.05f, 0.05f);
+	glBegin(GL_LINES);
+	glVertex2f(cx - arm, cy); glVertex2f(cx - gap, cy);
+	glVertex2f(cx + gap, cy); glVertex2f(cx + arm, cy);
+	glVertex2f(cx, cy - arm); glVertex2f(cx, cy - gap);
+	glVertex2f(cx, cy + gap); glVertex2f(cx, cy + arm);
+	glEnd();
+	glLineWidth(1.0f);
+	glEnable(GL_DEPTH_TEST);
+}
+
+bool updatePlaygroundTitle(HWND window, const Demo& demo)
+{
+	std::size_t awake = 0;
+	for (const auto& view : demo.playCurrent) awake += view.sleeping ? 0u : 1u;
+	char text[400]{};
+	std::snprintf(text, sizeof(text),
+		"Street playground - spheres %zu | projectiles %zu/%zu | awake %zu | speed %.0f m/s | shots %zu | last shot %s"
+		" | Space launch, Z/X speed -/+, WASD move, PgUp/PgDn up/down, arrows look, R reset, Esc quit",
+		demo.playCurrent.size(), demo.play->projectileIds().size(), street_playground::maxProjectiles, awake,
+		static_cast<double>(demo.launchSpeed), demo.play->shotsSinceReset(), demo.lastLaunch);
+	return SetWindowTextA(window, text) != FALSE;
+}
+
+// Playground keys (WM_KEYDOWN, so only while the window has focus). False on an error.
+bool playgroundKey(Demo& demo, WPARAM key, bool firstPress)
+{
+	if (!firstPress) return true; // auto-repeat is ignored
+	if (key == VK_SPACE) return launchShot(demo);
+	if (key == 'R') {
+		std::string error;
+		if (!resetPlayground(demo, error)) return false;
+	} else if (key == 'Z') {
+		demo.launchSpeed = street_playground::clampLaunchSpeed(demo.launchSpeed - street_playground::launchSpeedStep);
+	} else if (key == 'X') {
+		demo.launchSpeed = street_playground::clampLaunchSpeed(demo.launchSpeed + street_playground::launchSpeedStep);
+	} else {
+		return true;
+	}
+	demo.titleTimer = 0.0;
+	return true;
+}
+
 bool render(HWND window, Demo& demo)
 {
 	if (!wglMakeCurrent(demo.dc, demo.context)) return false;
@@ -254,6 +416,7 @@ bool render(HWND window, Demo& demo)
 
 	// Visual boxes (no floor plane or grid: the world has no floor).
 	glDisable(GL_LIGHTING);
+	if (demo.playground) drawGround(); // playground only: its world keeps the Y=0 floor
 	for (const auto& box : demo.asset.visualBoxes) {
 		std::array<float, 3> color{0.7f, 0.7f, 0.7f};
 		if (box.name == "Road") color = {0.55f, 0.55f, 0.57f};
@@ -266,9 +429,11 @@ bool render(HWND window, Demo& demo)
 
 	glEnable(GL_LIGHTING);
 	const float alpha = demo.holdRemaining > 0.0 ? 0.0f : static_cast<float>(std::clamp(demo.accumulator / fixedStep, 0.0, 1.0));
+	if (demo.playground) drawPlaygroundSpheres(demo, alpha);
 	if (demo.a.id != invalidBodyId) drawBall(interpolate(demo.a, alpha), 0.12f, 0.35f, 0.92f);
 	if (demo.b.id != invalidBodyId) drawBall(interpolate(demo.b, alpha), 0.95f, 0.55f, 0.1f);
 	glDisable(GL_LIGHTING);
+	if (demo.playground) drawCrosshair(width, height);
 	if (SwapBuffers(demo.dc) == FALSE) return false;
 	++demo.framesRendered;
 	return true;
@@ -286,6 +451,7 @@ std::string touchingBoxName(const Demo& demo, const SphereBody& body)
 
 bool updateTitle(HWND window, const Demo& demo)
 {
+	if (demo.playground) return updatePlaygroundTitle(window, demo);
 	char text[256]{};
 	SphereBody a{};
 	if (!demo.world->getSphere(demo.a.id, a)) return false;
@@ -305,6 +471,7 @@ bool updateTitle(HWND window, const Demo& demo)
 
 bool stepOnce(Demo& demo)
 {
+	if (demo.playground) return stepPlayground(demo);
 	if (!demo.world->step()) return false;
 	SphereBody body{};
 	if (!demo.world->getSphere(demo.a.id, body)) return false;
@@ -394,6 +561,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 	case WM_KEYDOWN: {
 		const bool firstPress = (lParam & (static_cast<LPARAM>(1) << 30)) == 0;
 		if (wParam == VK_ESCAPE) DestroyWindow(window);
+		else if (demo->playground) { if (!playgroundKey(*demo, wParam, firstPress)) fail(window, *demo); }
 		else if (wParam == 'R' && firstPress) { if (!resetScene(*demo)) fail(window, *demo); else demo->titleTimer = 0.0; }
 		else if (wParam == 'F' && firstPress) { if (!dropB(*demo)) fail(window, *demo); else demo->titleTimer = 0.0; }
 		return 0;
@@ -405,6 +573,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		const bool ok = render(window, *demo);
 		EndPaint(window, &paint);
 		if (!ok) fail(window, *demo);
+		else if (demo->playground && demo->framesRendered == demo->autoLaunchFrame && !launchShot(*demo)) fail(window, *demo);
 		else if (demo->exitAfterFrames >= 0 && demo->framesRendered >= demo->exitAfterFrames) DestroyWindow(window);
 		return 0;
 	}
@@ -444,12 +613,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 			}
 			demo.exitAfterFrames = frames;
 			++i;
+		} else if (std::wcscmp(argument, L"--playground") == 0) {
+			demo.playground = true;
+		} else if (std::wcscmp(argument, L"--auto-launch-frame") == 0) {
+			wchar_t* end = nullptr;
+			const long long frame = i + 1 < __argc ? std::wcstoll(__wargv[i + 1], &end, 10) : -1;
+			if (i + 1 >= __argc || end == __wargv[i + 1] || *end != L'\0' || frame < 1) {
+				MessageBoxW(nullptr, L"--auto-launch-frame needs a positive integer.", L"Street demo error", MB_OK | MB_ICONERROR);
+				return 1;
+			}
+			demo.autoLaunchFrame = frame;
+			++i;
 		} else if (i == 1) {
 			path = narrow(argument);
 		} else {
-			MessageBoxW(nullptr, L"Usage: street_demo.exe [path.glb] [--exit-after-frames N]", L"Street demo error", MB_OK | MB_ICONERROR);
+			MessageBoxW(nullptr, L"Usage: street_demo.exe [path.glb] [--exit-after-frames N] [--playground [--auto-launch-frame N]]",
+				L"Street demo error", MB_OK | MB_ICONERROR);
 			return 1;
 		}
+	}
+	if (demo.autoLaunchFrame >= 0 && !demo.playground) {
+		MessageBoxW(nullptr, L"--auto-launch-frame needs --playground.", L"Street demo error", MB_OK | MB_ICONERROR);
+		return 1;
 	}
 
 	std::string error;
@@ -458,7 +643,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		MessageBoxA(nullptr, text.c_str(), "Street demo error", MB_OK | MB_ICONERROR);
 		return 1;
 	}
-	if (!buildWorld(demo)) {
+	if (demo.playground) {
+		demo.play = std::make_unique<street_playground::Playground>(demo.asset);
+		if (!resetPlayground(demo, error)) {
+			const std::string text = "Could not set up the collision playground:\n" + error;
+			MessageBoxA(nullptr, text.c_str(), "Street demo error", MB_OK | MB_ICONERROR);
+			return 1;
+		}
+	} else if (!buildWorld(demo)) {
 		MessageBoxW(nullptr, L"Could not add the street boxes or spheres to the simulation world.", L"Street demo error", MB_OK | MB_ICONERROR);
 		return 1;
 	}

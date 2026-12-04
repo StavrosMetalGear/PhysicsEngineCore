@@ -77,10 +77,12 @@ struct SleepConfiguration {
 	unsigned int requiredSteps = 1; // consecutive successful steps at or below the threshold, at least 1
 };
 
-// Opt-in broadphase candidate filtering for sphere-sphere contacts, fixed at construction.
-// Disabled by default (brute-force nested insertion-order loop). When enabled, a sort-and-sweep
-// pass selects candidate pairs, which are still resolved in nested insertion order with the same
-// exact sphere predicate; step results are intended to be identical to brute force.
+// Opt-in broadphase candidate filtering, fixed at construction. Disabled by default (brute-force
+// nested insertion-order loops). When enabled, a sort-and-sweep filter selects candidates for both
+// sphere-sphere and sphere-box contacts; candidates are still resolved in the brute-force order
+// (nested insertion order for sphere pairs, box insertion order per sphere) with the same shared
+// exact predicates. Step results are intended to equal brute force; this is tested bit for bit
+// with this compiler and machine only, not across platforms or compilers.
 struct BroadphaseConfiguration {
 	bool enabled = false;
 };
@@ -170,10 +172,18 @@ private:
 		StaticBox box;
 	};
 
-	// Conservative sphere bounds for the candidate pass, in double and widened outward.
+	// Conservative sphere bounds for the candidate pass: computed in double, widened outward, then
+	// rounded outward to float so the shared AABB::intersects test can be used on them.
 	struct SweepEntry {
-		std::array<double, 3> minimum;
-		std::array<double, 3> maximum;
+		std::array<float, 3> minimum;
+		std::array<float, 3> maximum;
+		std::size_t index;
+	};
+	// Static box bounds (exact float copies) for the sphere-box candidate pass, kept sorted by
+	// minimum X (ties by index); `index` is the box's position in insertion-ordered boxes_.
+	struct BoxSweepEntry {
+		std::array<float, 3> minimum;
+		std::array<float, 3> maximum;
 		std::size_t index;
 	};
 
@@ -181,6 +191,9 @@ private:
 	bool resolvePair(std::size_t first, std::size_t second, bool sleepEnabled);
 	bool resolvePairsSweep(bool sleepEnabled);
 	void gatherCandidates(std::size_t first, std::size_t after, double displacement, double maxWidth);
+	bool resolveBoxesSweep(SphereBody& sphere);
+	void gatherBoxCandidates(const SphereBody& sphere, std::size_t from);
+	void updateBoxSweepWidth() noexcept;
 	static void wake(SleepState& state) noexcept;
 	void wakeTouchingSphere(const SphereBody& body) noexcept;
 	void wakeTouchingBox(const StaticBox& box) noexcept;
@@ -206,6 +219,8 @@ private:
 	std::vector<SweepEntry> sweep_;
 	std::vector<std::array<float, 3>> passStart_;
 	std::vector<std::size_t> candidates_;
+	std::vector<BoxSweepEntry> boxSweep_;
+	double boxSweepWidth_ = 0.0;
 };
 
 }

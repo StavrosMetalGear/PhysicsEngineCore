@@ -135,3 +135,77 @@ field to each stored body, enlarging the per-body stride. The brute-force slowdo
 -> 48.6, b 1031 -> 1176, c 33.6 -> 36.8 us/step) may come from these changes or from
 machine variance; no A/B measurement has been made, so it is not attributed. Compare the
 two modes from the same run rather than across sections. Results from a single machine say nothing about other CPUs, compilers or Android.
+
+## Phase 17 collision closure
+
+The unchanged benchmark (`examples/simulation_world_benchmark.cpp`, not modified in
+this run), run after the Phase 17 collision closure. In that work, `step()` makes
+its overlap decisions with `Sphere::intersects` and `intersects_aabb_sphere`, and the
+opt-in `BroadphaseConfiguration{true}` filters sphere-box contacts as well as
+sphere-sphere contacts. These are single-machine exploratory numbers with no Android
+results, not a performance claim and not a regression gate.
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04, local time |
+| Repository revision | `d0fb9f1` plus uncommitted Phase 17 collision closure changes (`experimental/SimulationWorld.{h,cpp}`, new tests, documentation) |
+| Build | `out/phase11-c-api`, fresh configure and `--clean-first` rebuild, Ninja 1.12.1, CMake 3.31.5, Release, MSVC `cl.exe` 19.51.36260 x64 |
+| CPU / OS | AMD Ryzen 7 4800H with Radeon Graphics / Microsoft Windows 11 Home 10.0.22631 (on AC power) |
+| Command | `out\phase11-c-api\simulation_world_benchmark.exe` (defaults: `--steps 2000 --repeats 5`) |
+
+Full output of the recorded run:
+
+```
+SimulationWorld benchmark: dt=0.0166667 s, iterations=4, restitution=0.2, steps=2000, repeats=5
+Timing is informational only (wall clock, steady_clock); allocation counts are global operator new calls.
+a_falling_64_brute: spheres=64 boxes=0 steps=2000 total_ms(min/median/max)=176.691/180.227/181.004 per_step_us(median)=90.114 setup_new=4 steady_state_new(max)=0 checksum=644.032207 checkpoint=PASS
+a_falling_64_broadphase: spheres=64 boxes=0 steps=2000 total_ms(min/median/max)=74.618/76.387/78.614 per_step_us(median)=38.194 setup_new=8 steady_state_new(max)=0 checksum=644.032207 checkpoint=PASS
+b_grid_256_static_64_brute: spheres=320 boxes=0 steps=2000 total_ms(min/median/max)=4343.869/4400.784/4440.613 per_step_us(median)=2200.392 setup_new=4 steady_state_new(max)=0 checksum=4635.044741 checkpoint=PASS
+b_grid_256_static_64_broadphase: spheres=320 boxes=0 steps=2000 total_ms(min/median/max)=725.446/729.187/740.408 per_step_us(median)=364.593 setup_new=8 steady_state_new(max)=0 checksum=4635.044741 checkpoint=PASS
+c_boxes_16_static_64_brute: spheres=16 boxes=64 steps=2000 total_ms(min/median/max)=173.139/176.810/181.217 per_step_us(median)=88.405 setup_new=4 steady_state_new(max)=0 checksum=297.126920 checkpoint=PASS
+c_boxes_16_static_64_broadphase: spheres=16 boxes=64 steps=2000 total_ms(min/median/max)=16.054/16.133/17.056 per_step_us(median)=8.066 setup_new=8 steady_state_new(max)=0 checksum=297.126920 checkpoint=PASS
+```
+
+| Workload | Mode | Total ms min / median / max (2000 steps) | Median us/step | Setup / steady-state `operator new` calls | Checksum |
+|---|---|---|---|---|---|
+| (a) `a_falling_64` | brute force | 176.691 / 180.227 / 181.004 | 90.114 | 4 / 0 | 644.032207 |
+| (a) `a_falling_64` | broadphase | 74.618 / 76.387 / 78.614 | 38.194 | 8 / 0 | 644.032207 (agrees) |
+| (b) `b_grid_256_static_64` | brute force | 4343.869 / 4400.784 / 4440.613 | 2200.392 | 4 / 0 | 4635.044741 |
+| (b) `b_grid_256_static_64` | broadphase | 725.446 / 729.187 / 740.408 | 364.593 | 8 / 0 | 4635.044741 (agrees) |
+| (c) `c_boxes_16_static_64` | brute force | 173.139 / 176.810 / 181.217 | 88.405 | 4 / 0 | 297.126920 |
+| (c) `c_boxes_16_static_64` | broadphase | 16.054 / 16.133 / 17.056 | 8.066 | 8 / 0 | 297.126920 (agrees) |
+
+All six checkpoints passed, and each broadphase checksum equals the brute-force checksum
+of the same workload. Exact per-step equality is checked separately by CTest
+`test_simulation_broadphase_differential` and `test_simulation_box_broadphase_differential`.
+
+What was measured, and what was not:
+
+- The allocation counter counts calls to the global `operator new` / `operator new[]`
+  replacements, including the `nothrow` forms, defined only in this benchmark
+  executable. "Steady-state" means calls inside this benchmark's `step()` loop only.
+  The counter does not count direct `malloc` calls, aligned `operator new` overloads,
+  bytes, frees or peak memory. It does not cover queries, commands, body or box adds
+  and removes, or snapshot copies.
+- Setup made 8 counted calls with the broadphase enabled, compared with 7 in the section
+  above. The extra call matches the private static-box index that is reserved at
+  construction only when the broadphase is enabled. Brute-force setup stayed at 4.
+- Sleeping worlds and floor-disabled worlds are not benchmarked. All three workloads
+  use the default floor and no sleeping.
+- One machine, one compiler and one run are recorded. Timing is wall clock and is never
+  a pass/fail gate.
+- Workload (c), 16 spheres among 64 static boxes, is where sphere-box filtering can
+  show. In this run its broadphase median was 8.066 us/step compared with 88.405 for
+  brute force. In the section above, (c) broadphase was 34.704 us/step, when sphere-box
+  contacts were not filtered.
+
+Observations, without attribution: the brute-force medians in this run are higher than
+in the section above. They were (a) 90.1 compared with 48.6 us/step, (b) 2200 compared
+with 1176, and (c) 88.4 compared with 36.8. The (a) and (b) broadphase medians are also
+higher (38.2 compared with 14.4, and 364.6 compared with 232.5). A second run right
+after the recorded one gave similar brute-force medians: (a) 92.6, (b) 2196.3 and (c)
+88.2 us/step. No A/B run against `d0fb9f1` (or against the earlier sections'
+revision) was made with the same build setup. These differences may therefore come from
+code changes since those sections, including the shared-helper overlap call in the pair
+loop, or from machine state. They are not attributed. Compare the two modes from the
+same run, not across sections.

@@ -37,15 +37,45 @@ bool storeFloat(double value, float& result)
 // so a sleeping sphere counts as touching within 1% of its radius.
 constexpr double wakeMarginFraction = 0.01;
 
+// Shared include/physics shapes for the overlap decisions in step(). World bodies are validated
+// finite with positive radii and boxes have min < max, so the helpers always take their double
+// path, which evaluates the same squared terms, axis order, radius sum and <= comparison as the
+// former inline tests (see PHASE17_DESIGN.md, "Collision paths and shared primitives").
+Sphere sphereShape(const SphereBody& body)
+{
+	return {body.position, body.radius};
+}
+
+AABB boxShape(const StaticBox& box)
+{
+	return {box.minimum, box.maximum};
+}
+
 bool spheresOverlap(const SphereBody& first, const SphereBody& second)
 {
-	double distanceSquared = 0.0;
-	for (std::size_t axis = 0; axis < 3; ++axis) {
-		const double offset = static_cast<double>(second.position[axis]) - first.position[axis];
-		distanceSquared += offset * offset;
-	}
-	const double radiusSum = static_cast<double>(first.radius) + second.radius;
-	return distanceSquared <= radiusSum * radiusSum;
+	return sphereShape(first).intersects(sphereShape(second));
+}
+
+// Outward rounding of a double bound to float, so a float box built from double bounds contains
+// them. Values beyond the float range become the corresponding infinity (or the largest float).
+float roundDownToFloat(double value)
+{
+	const double limit = std::numeric_limits<float>::max();
+	if (value < -limit) return -std::numeric_limits<float>::infinity();
+	if (value > limit) return std::numeric_limits<float>::max();
+	float result = static_cast<float>(value);
+	if (static_cast<double>(result) > value) result = std::nextafter(result, -std::numeric_limits<float>::infinity());
+	return result;
+}
+
+float roundUpToFloat(double value)
+{
+	const double limit = std::numeric_limits<float>::max();
+	if (value > limit) return std::numeric_limits<float>::infinity();
+	if (value < -limit) return -std::numeric_limits<float>::max();
+	float result = static_cast<float>(value);
+	if (static_cast<double>(result) < value) result = std::nextafter(result, std::numeric_limits<float>::infinity());
+	return result;
 }
 
 bool sphereTouchesSleeper(const SphereBody& other, const SphereBody& sleeper)
@@ -75,6 +105,8 @@ bool boxTouchesSleeper(const StaticBox& box, const SphereBody& sleeper)
 bool resolveContact(SphereBody& first, SphereBody& second, float restitution, float bounceThreshold)
 {
 	if (first.isStatic && second.isStatic) return true;
+	// Overlap decision: shared Sphere predicate. Normal, depth and response remain world code.
+	if (!spheresOverlap(first, second)) return true;
 	std::array<double, 3> normal{};
 	double distanceSquared = 0.0;
 	for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -82,7 +114,6 @@ bool resolveContact(SphereBody& first, SphereBody& second, float restitution, fl
 		distanceSquared += normal[axis] * normal[axis];
 	}
 	const double radiusSum = static_cast<double>(first.radius) + second.radius;
-	if (distanceSquared > radiusSum * radiusSum) return true;
 	const double distance = std::sqrt(distanceSquared);
 	if (distance == 0.0) {
 		normal = {1.0, 0.0, 0.0};
@@ -120,6 +151,8 @@ double boundsPad(double center, double radius)
 bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, float bounceThreshold)
 {
 	if (sphere.isStatic) return true;
+	// Overlap decision: shared AABB-sphere predicate. Normal, depth and response remain world code.
+	if (!intersects_aabb_sphere(boxShape(box), sphereShape(sphere))) return true;
 	std::array<double, 3> normal{};
 	double distanceSquared = 0.0;
 	for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -130,7 +163,6 @@ bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, flo
 		distanceSquared += normal[axis] * normal[axis];
 	}
 	const double radius = sphere.radius;
-	if (distanceSquared > radius * radius) return true;
 	double penetration;
 	if (distanceSquared > 0.0) {
 		const double distance = std::sqrt(distanceSquared);
@@ -186,6 +218,7 @@ SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, s
 		sweep_.reserve(capacity_);
 		passStart_.reserve(capacity_);
 		candidates_.reserve(capacity_);
+		boxSweep_.reserve(capacity_);
 	}
 }
 
@@ -272,8 +305,28 @@ BodyId SimulationWorld::addStaticBox(const StaticBox& box)
 	const BodyId id = nextId_;
 	if (sleep_.enabled) wakeTouchingBox(box);
 	boxes_.push_back({id, box});
+	if (broadphase_.enabled) {
+		// Sorted insert within storage reserved at construction (box count never exceeds capacity).
+		const BoxSweepEntry entry{box.minimum, box.maximum, boxes_.size() - 1};
+		auto position = std::upper_bound(boxSweep_.begin(), boxSweep_.end(), entry,
+			[](const BoxSweepEntry& a, const BoxSweepEntry& b) {
+				return a.minimum[0] < b.minimum[0] || (a.minimum[0] == b.minimum[0] && a.index < b.index);
+			});
+		boxSweep_.insert(position, entry);
+		updateBoxSweepWidth();
+	}
 	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
 	return id;
+}
+
+// Largest X extent of any static box, padded outward like boundsPad, so the sorted search in
+// gatherBoxCandidates can start at the first entry whose maximum X might reach the query.
+void SimulationWorld::updateBoxSweepWidth() noexcept
+{
+	double width = 0.0;
+	for (const BoxSweepEntry& entry : boxSweep_)
+		width = (std::max)(width, static_cast<double>(entry.maximum[0]) - entry.minimum[0]);
+	boxSweepWidth_ = width + boundsPad(width, 0.0);
 }
 
 bool SimulationWorld::getStaticBox(BodyId id, StaticBox& box) const
@@ -299,7 +352,15 @@ bool SimulationWorld::removeStaticBox(BodyId id)
 	for (auto entry = boxes_.begin(); entry != boxes_.end(); ++entry) {
 		if (entry->id == id) {
 			const StaticBox removed = entry->box;
+			const std::size_t removedIndex = static_cast<std::size_t>(entry - boxes_.begin());
 			boxes_.erase(entry);
+			if (broadphase_.enabled) {
+				// Drop the entry and shift later insertion indices; sort order is unaffected.
+				boxSweep_.erase(std::remove_if(boxSweep_.begin(), boxSweep_.end(),
+					[removedIndex](const BoxSweepEntry& value) { return value.index == removedIndex; }), boxSweep_.end());
+				for (BoxSweepEntry& value : boxSweep_) if (value.index > removedIndex) --value.index;
+				updateBoxSweepWidth();
+			}
 			if (sleep_.enabled) wakeTouchingBox(removed);
 			return true;
 		}
@@ -690,27 +751,74 @@ void SimulationWorld::gatherCandidates(std::size_t first, std::size_t after, dou
 {
 	candidates_.clear();
 	const SphereBody& body = staged_[first];
-	std::array<double, 3> low{};
-	std::array<double, 3> high{};
+	AABB query{};
 	for (std::size_t axis = 0; axis < 3; ++axis) {
 		const double center = body.position[axis];
 		const double reach = static_cast<double>(body.radius) + boundsPad(center, body.radius) + displacement;
-		low[axis] = center - reach;
-		high[axis] = center + reach;
+		query.min[axis] = roundDownToFloat(center - reach);
+		query.max[axis] = roundUpToFloat(center + reach);
 	}
 	// Entries are sorted by minimum x; an entry with maximum x >= low x has minimum x >= low x - maxWidth.
-	const double searchLow = low[0] - maxWidth;
+	const double searchLow = static_cast<double>(query.min[0]) - maxWidth;
 	auto entry = std::lower_bound(sweep_.begin(), sweep_.end(), searchLow,
 		[](const SweepEntry& value, double key) { return value.minimum[0] < key; });
-	for (; entry != sweep_.end() && entry->minimum[0] <= high[0]; ++entry) {
+	for (; entry != sweep_.end() && entry->minimum[0] <= query.max[0]; ++entry) {
 		if (entry->index <= after) continue;
-		bool overlaps = true;
-		for (std::size_t axis = 0; axis < 3; ++axis) {
-			if (entry->maximum[axis] < low[axis] || entry->minimum[axis] > high[axis]) { overlaps = false; break; }
-		}
-		if (overlaps) candidates_.push_back(entry->index);
+		// Candidate test: shared AABB::intersects on outward-rounded float bounds.
+		if (query.intersects(AABB{entry->minimum, entry->maximum})) candidates_.push_back(entry->index);
 	}
 	std::sort(candidates_.begin(), candidates_.end());
+}
+
+// Collects, in ascending insertion order, every static box with index >= `from` whose bounds
+// overlap the sphere's current bounds (computed in double, widened by boundsPad, rounded outward
+// to float). A box that the exact predicate in resolveBox reports as touching is always collected.
+void SimulationWorld::gatherBoxCandidates(const SphereBody& sphere, std::size_t from)
+{
+	candidates_.clear();
+	AABB query{};
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double center = sphere.position[axis];
+		const double reach = static_cast<double>(sphere.radius) + boundsPad(center, sphere.radius);
+		query.min[axis] = roundDownToFloat(center - reach);
+		query.max[axis] = roundUpToFloat(center + reach);
+	}
+	const double low = query.min[0];
+	const double searchLow = low - boxSweepWidth_ - boundsPad(low, boxSweepWidth_);
+	auto entry = std::lower_bound(boxSweep_.begin(), boxSweep_.end(), searchLow,
+		[](const BoxSweepEntry& value, double key) { return value.minimum[0] < key; });
+	for (; entry != boxSweep_.end() && entry->minimum[0] <= query.max[0]; ++entry) {
+		if (entry->index < from) continue;
+		if (query.intersects(AABB{entry->minimum, entry->maximum})) candidates_.push_back(entry->index);
+	}
+	std::sort(candidates_.begin(), candidates_.end());
+}
+
+// Broadphase sphere-box pass for one sphere. Produces the same resolutions, in the same ascending
+// box insertion order, as the brute-force loop over every box: the sphere only moves when a box
+// resolution moves it, and then the boxes after that one are gathered again from the new position.
+// Skipped boxes do not touch the sphere when brute force would reach them, so resolveBox would be
+// a no-op for them.
+bool SimulationWorld::resolveBoxesSweep(SphereBody& sphere)
+{
+	if (sphere.isStatic) return true; // resolveBox is a no-op for static spheres
+	std::size_t from = 0;
+	bool regather = true;
+	while (regather) {
+		regather = false;
+		gatherBoxCandidates(sphere, from);
+		for (std::size_t candidate = 0; candidate < candidates_.size(); ++candidate) {
+			const std::size_t box = candidates_[candidate];
+			const std::array<float, 3> before = sphere.position;
+			if (!resolveBox(sphere, boxes_[box].box, restitution_, bounceThreshold_)) return false;
+			if (sphere.position != before) {
+				from = box + 1;
+				regather = true;
+				break;
+			}
+		}
+	}
+	return true;
 }
 
 // Broadphase sphere pair pass. Produces the same pair resolutions, in the same nested insertion
@@ -732,10 +840,10 @@ bool SimulationWorld::resolvePairsSweep(bool sleepEnabled)
 		for (std::size_t axis = 0; axis < 3; ++axis) {
 			const double center = body.position[axis];
 			const double reach = static_cast<double>(body.radius) + boundsPad(center, body.radius);
-			entry.minimum[axis] = center - reach;
-			entry.maximum[axis] = center + reach;
+			entry.minimum[axis] = roundDownToFloat(center - reach);
+			entry.maximum[axis] = roundUpToFloat(center + reach);
 		}
-		maxWidth = (std::max)(maxWidth, entry.maximum[0] - entry.minimum[0]);
+		maxWidth = (std::max)(maxWidth, static_cast<double>(entry.maximum[0]) - entry.minimum[0]);
 		sweep_.push_back(entry);
 		passStart_.push_back(body.position);
 	}
@@ -811,6 +919,10 @@ bool SimulationWorld::step()
 		}
 		for (std::size_t index = 0; index < staged_.size(); ++index) {
 			if (sleepEnabled && stagedSleep_[index].sleeping) continue;
+			if (broadphase_.enabled) {
+				if (!resolveBoxesSweep(staged_[index])) return false;
+				continue;
+			}
 			for (const BoxEntry& box : boxes_) if (!resolveBox(staged_[index], box.box, restitution_, bounceThreshold_)) return false;
 		}
 		for (std::size_t index = 0; index < staged_.size(); ++index) {

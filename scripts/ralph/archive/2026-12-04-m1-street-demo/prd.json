@@ -1,0 +1,124 @@
+{
+  "project": "PhysicsEngineCore",
+  "branchName": "master",
+  "description": "Milestone M1 (Phase 23): correct and verify the Phase 17 record, then deliver a Blender-authored street segment loaded into the experimental SimulationWorld, tested headless, and shown in a Windows OpenGL 1.1 window. Starts from commit 92d5567 on master with a working tree containing only the planning edits to ROADMAP.txt (Product direction, Phase 23) and scripts/ralph/. The completed Phase 17 run (P17-001..P17-006) is archived in scripts/ralph/archive/2026-12-03-phase17-simulation-world/. No commits: the maintainer commits after review.",
+  "sharedGeometry": {
+    "coordinates": "World and glTF are Y-up, right-handed, meters. Blender is Z-up: world (x, y, z) = Blender (x, z, -y). The glTF exporter's +Y Up option performs this conversion.",
+    "COL_Road": {
+      "min": [
+        -10.0,
+        0.0,
+        -3.0
+      ],
+      "max": [
+        10.0,
+        1.0,
+        3.0
+      ]
+    },
+    "COL_Building": {
+      "min": [
+        -6.0,
+        0.0,
+        -11.0
+      ],
+      "max": [
+        0.0,
+        8.0,
+        -5.0
+      ]
+    },
+    "Road": "visual box with the same bounds as COL_Road",
+    "Building": "visual box with the same bounds as COL_Building",
+    "sphereA": {
+      "radius": 0.5,
+      "spawn": [
+        0.0,
+        6.0,
+        0.0
+      ],
+      "expectedRestY": 1.5
+    },
+    "sphereB": {
+      "radius": 0.5,
+      "spawn": [
+        0.0,
+        6.0,
+        6.0
+      ],
+      "note": "2.5 m beyond the road's +Z edge; with the floor disabled it must fall below Y=0"
+    }
+  },
+  "userStories": [
+    {
+      "id": "M1-001",
+      "title": "Correct and verify the Phase 17 record",
+      "description": "As the maintainer, I need the Phase 17 record to state exactly what items 158-161 satisfy, what remains partial and which clarifications are proposed, with the unsupported benchmark explanation corrected and a fresh verified build and test result, before new work builds on it. Documentation and verification only.",
+      "acceptanceCriteria": [
+        "ROADMAP.txt: the original lines for items 154-162 in the Phase 17 item list are byte-identical to `git show HEAD:ROADMAP.txt`; verify with a script and record the result",
+        "ROADMAP.txt Phase 17 STATUS: the entries for 158, 159, 160 and 161 are each rewritten as four labelled parts: 'Original:' (the item text quoted verbatim), 'Satisfies:' (with evidence file and CTest names), 'Partial:' (the remaining gaps) and 'Proposed clarification (not adopted; maintainer review):'. Each of the four is explicitly marked PARTIAL pending maintainer review. Entries for 154-157 and 162 keep their current evidence",
+        "158 content: Satisfies = step() with staged commit and same-build determinism (test_simulation_world, test_simulation_contacts, test_simulation_replay, the two-run comparison in test_simulation_sleeping). Partial = step() uses its own sphere-sphere and sphere-box contact math; the existing include/physics primitives (Sphere::intersects, intersects_aabb_sphere) are used only by queries and return booleans without normal or depth; 'deterministic' is unscoped. Proposed clarification = 'using existing collision primitives for overlap classification where they provide what the loop needs; contact normal and depth remain in the world until Phase 14 item 125 provides a contact result type; determinism means same build and same inputs'",
+        "159 content: Satisfies = stable 64-bit world-local BodyIds; opt-in sort-and-sweep sphere-pair candidate filter checked bitwise against brute force by test_simulation_broadphase_differential; the exact per-pair predicate acts as narrowphase. Partial = sphere-box contacts are not filtered; broadphase is opt-in and off by default; there is no shape-pair narrowphase dispatch. Note that item 159's wording does not require include/physics/Broadphase.h or Narrowphase.h. Proposed clarification = 'for the supported shape pairs; narrowphase is the exact per-pair test', with static-geometry filtering deferred to Phase 22 item 201",
+        "160 content: Satisfies = gravity (test_simulation_world), contacts (test_simulation_contacts), opt-in sleeping (test_simulation_sleeping), removal between steps while iterating copied snapshots and overlap-pair lists (test_simulation_world, test_simulation_pair_lifecycle, test_simulation_sleeping). Partial = removal is tested only between steps; test_simulation_pair_lifecycle removes only static spheres; mutation during step() is unsupported by design and no in-step callbacks exist. Proposed clarification = 'removal while iterating world results (snapshots, overlap pairs, query results) between steps; removal from inside step() is unsupported until contact events exist, at which point removal must be deferred until after the step'",
+        "161 content: Satisfies = experimental/REPLAY_FORMAT.md v1/v2 for sphere worlds with test_simulation_replay, test_simulation_replay_format and test_simulation_replay_recovery; sleeping and broadphase configurations are rejected. Partial = no requirements are stated for box lifecycle and IDs, sleeping, the broadphase flag, impulses, forces, teleports or build identity. Note that item 161 asks to define requirements, not to implement a complete checkpoint format. Proposed clarification = a v3 requirements list covering those fields, implementation deferred until a milestone needs it",
+        "The Phase 17 STATUS heading no longer reads plain 'LOCALLY VALIDATED'; it reads 'STATUS: STARTED (experimental prototype; items 158-161 partial pending maintainer review)' or equivalent wording that does not claim completion. The FIRST VERTICAL SLICE heading and REMAINING list stay accurate",
+        "PERFORMANCE_BASELINE.md 'Phase 17 SimulationWorld broadphase before/after': the sentences 'The difference is therefore attributed to run-to-run machine variance, but that is not proven.' and 'The default brute-force loop is textually unchanged apart from the new branch that selects it.' are replaced by: 'Between the baseline and this run, the brute-force path changed: P17-004 added sleep-state branches inside the pair loop (guarded by sleepEnabled) and a SleepState field to each stored body, enlarging the per-body stride. The brute-force slowdown (a 42.7 -> 48.6, b 1031 -> 1176, c 33.6 -> 36.8 us/step) may come from these changes or from machine variance; no A/B measurement has been made, so it is not attributed.' The 'Compare the two modes from the same run' guidance and all measured numbers stay unchanged",
+        "experimental/README.md: the clause 'the default brute-force nested loop is unchanged and remains the reference' is qualified so it says the broadphase option does not change the brute-force loop, which gained opt-in sleep branches in P17-004. No other README change",
+        "No change to any source, header, test, example or CMake file in this story",
+        "Fresh verification run in out/phase11-c-api from the repository root using the PowerShell tool, as three commands: (1) record tool versions: `$vc = \"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\"; cmd /c \"`\"$vc`\" >nul && cmake --version && (cl 2>&1 | findstr Version)\"`; (2) fresh configure and clean rebuild: `cmd /c \"`\"$vc`\" >nul && cmake --fresh -S . -B out/phase11-c-api -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl.exe -DPHYSICSCORE_REPOS_DIR=D:/repos -DPHYSICSCORE_ENABLE_C_API_CHECKS=ON && cmake --build out/phase11-c-api --clean-first\"`; (3) `ctest --test-dir out/phase11-c-api --output-on-failure`. If `--fresh` is unsupported by the CMake version, record that and stop (do not delete the build directory or create another one)",
+        "Record the actual results in progress.txt and as one line in the Phase 17 STATUS block: date, HEAD commit, CMake and cl versions, configure and build result, and the exact CTest count 'N/N' with the names of any failing tests. If any test fails, do not change code or tests; leave the story passes:false and record the failure for the maintainer"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Completed 2026-12-04: STATUS heading and 158-161 entries rewritten, benchmark explanation and README clause corrected, items 154-162 verified identical to HEAD, fresh configure + clean build PASS, CTest 90/90 (CMake 3.31.5 and Ninja 1.12.1 from C:\\mingw64\\bin, cl 19.51.36260 x64). Roadmap items 158-161 and the benchmark claim. Line endings: ROADMAP.txt, PERFORMANCE_BASELINE.md and experimental/README.md are CRLF; preserve them. progress.txt is append-only: record the correction there in the new entry, do not edit the archived P17-005 text. Toolchain observation (2026-12-04, planning session): inside the vcvars environment `where cmake` lists C:\\mingw64\\bin\\cmake.exe (3.31.5) first, before Visual Studio's bundled CMake; cl is MSVC 19.51.36260 x64. Record `where cmake` and `where ninja` output with the versions so the record states which CMake and Ninja were actually used. Do not change PATH or the documented command."
+    },
+    {
+      "id": "M1-002",
+      "title": "Create and test a small Blender-authored street",
+      "description": "As the maintainer, I want a small street segment authored in Blender (an editable .blend and its exported .glb), loaded into the simulation world as collision boxes, and a headless CTest proving that with the infinite floor disabled a sphere lands on the authored road while a second sphere beyond the edge falls below Y=0. The demo in M1-003 will load the same .glb.",
+      "acceptanceCriteria": [
+        "Asset generation script tools/blender/make_street_segment.py (Blender Python). It builds a new scene from factory settings with four mesh objects: 'Road' and 'Building' (visual boxes) and 'COL_Road' and 'COL_Building' (collision boxes, viewport display type WIRE), using the shared geometry in prd.json (COL_Road world bounds (glTF / world, Y-up, meters): min (-10, 0, -3), max (10, 1, 3); road top Y = 1.0; COL_Building world bounds: min (-6, 0, -11), max (0, 8, -5); Blender Z-up positions derived as world (x, y, z) = Blender (x, z, -y)). Objects are unparented and unrotated, scene unit scale 1.0 meters. It accepts `-- --output-dir <dir>` and writes <dir>/street_segment.blend and <dir>/street_segment.glb using the built-in exporter with format GLB, +Y Up, selected objects not required, no animations, no cameras or lights. It sets preferences.filepaths.save_version = 0 so no .blend1 is left",
+        "Assets generated by running the script with the Blender command in CLAUDE.md section 3 and committed to the working tree (uncommitted in Git) as assets/street/street_segment.blend and assets/street/street_segment.glb. Record the Blender version string and the exact command in progress.txt and in assets/street/README.md",
+        "assets/street/README.md documents the export convention (roadmap item 208): GLB, +Y Up, meters, COL_ prefix for collision proxies, axis-aligned unrotated boxes only, unparented objects, how to edit the .blend and regenerate both files, the bounds table, and the limitation that a COL_ proxy is represented by its axis-aligned bounds (the loader does not verify that the mesh is a cuboid)",
+        "GLB reader in examples/street_asset.h and examples/street_asset.cpp, built as a new STATIC CMake target street_asset linked PUBLIC to phase17_simulation_world. C++17 standard library only, written in this repository (no third-party code). It parses the GLB container (magic 'glTF', version 2, declared lengths consistent with the data, first chunk of type JSON) and a minimal JSON parser with a document size limit and nesting-depth limit. It reads only the JSON chunk: nodes (name, mesh, translation, rotation, scale, matrix, children), meshes (primitive attributes POSITION) and accessors (min, max)",
+        "Loader API: an in-memory entry point (bytes + size) and a file entry point (path), both returning bool with an error string and leaving the output unchanged on failure. Output: collision boxes (name + StaticBox) from nodes whose name starts with 'COL_', and visual boxes (name + bounds) from the other mesh nodes. Bounds = translation + scale * accessor POSITION min/max per axis",
+        "Loader rejects with a descriptive error: bad magic, version other than 2, truncated or inconsistent lengths, missing or non-JSON first chunk, malformed JSON, a COL_ node with a matrix, a non-identity rotation (tolerance 1e-6), a non-positive or non-finite scale component, a parent or children, a missing mesh or a mesh whose primitives lack POSITION min/max of three finite numbers, resulting bounds with min >= max on any axis, duplicate COL_ names, and a file with no COL_ nodes",
+        "Opt-in floor setting in experimental/SimulationWorld.h/.cpp: struct FloorConfiguration { bool enabled = true; } as the optional last constructor argument (after BroadphaseConfiguration) and a trailing WorldConfiguration::floor member with a default initializer, returned by configuration(). With the default, behaviour is unchanged and every existing test passes unmodified. With enabled=false: no floor clamp in integration or in the contact iterations, queryFloorSegment reports hit=false, and querySceneSegment / queryFullSceneSegment never report a floor hit",
+        "Replay v1/v2 (examples/simulation_replay.cpp validConfig) reject a floor-disabled configuration in write and replay, like sleeping and broadphase; read decodes the floor as enabled. experimental/REPLAY_FORMAT.md states this",
+        "New CTest test_simulation_floor_option (tests/test_simulation_floor_option.cpp): default reports enabled; floor-disabled dynamic sphere falls below Y=0; floor-disabled sphere resting on a static box stays on it; floor-disabled floor and scene segment queries report no floor hit while the default still does; replay write/replay rejection",
+        "New CTest test_street_segment (tests/test_street_segment.cpp) linked to street_asset, loading the actual committed assets/street/street_segment.glb through a compile definition containing its absolute source path. It checks: exactly two collision boxes named COL_Road and COL_Building and two visual boxes named Road and Building, each within 1e-4 m of the shared bounds",
+        "test_street_segment physics with the floor disabled: world capacity >= 4, dt 1/60 s, gravity (0, -9.81, 0), defaults otherwise, both COL_ boxes added (map name to BodyId). Sphere A (radius 0.5 at (0, 6, 0)) after 600 steps has |y - 1.5| <= 1e-3, speed <= 1e-3 m/s, and x and z unchanged; queryBoxesSphere at A's center with radius 0.5 * 1.01 returns exactly the COL_Road BodyId. Sphere B (radius 0.5 at (0, 6, 6)) after 600 steps has y < 0 and queryBoxesSphere returns no box",
+        "test_street_segment control with the floor enabled (default): the same sphere B comes to rest at y = 0.5 within 1e-3, proving the default floor is unchanged and that the disabled setting is what makes B fall",
+        "test_street_segment loader rejection: in-memory fixtures built inside the test (no extra files) for each rejection case listed above; each is rejected with a non-empty error and leaves a pre-filled output unchanged",
+        "experimental/README.md and experimental/PHASE17_DESIGN.md document the floor setting (semantics, default, replay rejection) and link to assets/street/README.md for the asset convention",
+        "Configure+build and full CTest pass in out/phase11-c-api; the test count is exactly 2 higher than the count recorded by M1-001"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Roadmap items 208-212. Blender path and headless command are in CLAUDE.md section 3. If the exporter does not produce identity node rotations for the unrotated objects, fix the script (for example apply transforms before export) rather than relaxing the loader. Keep the loader host-side in examples/, not in the world. Completed 2026-12-04: Blender 5.2.2 LTS export, loader with 38 rejection fixtures, CTest 92/92."
+    },
+    {
+      "id": "M1-003",
+      "title": "Deliver the visible Windows OpenGL street demo",
+      "description": "As the maintainer, I want a Windows OpenGL window that loads the same committed .glb, draws the road and building as simple colored boxes and the spheres at their simulated positions, lets me move the camera, reset, drop the second sphere off the edge, and quit, and shows the first sphere falling and landing from the initial camera position.",
+      "acceptanceCriteria": [
+        "New file examples/street_demo.cpp and WIN32 executable target street_demo inside the existing if(WIN32) block, linking street_asset, user32, gdi32 and opengl32. It copies and adapts the Win32/WGL window, message loop and OpenGL 1.1 drawing pattern from examples/simulation_3d_window.cpp; that file and other existing demos are not modified",
+        "With no arguments it loads assets/street/street_segment.glb through a compile definition containing the absolute source path, so it works from any working directory; an optional first argument overrides the path. On load failure it shows a message box containing the loader error and exits with code 1",
+        "Simulation: floor disabled, dt 1/60 s with an accumulator (at most 8 steps per frame) and interpolation between the previous and current snapshots; COL_ boxes added as static boxes; sphere A spawned as in prd.json sharedGeometry and held still for 1.0 s after start or reset before stepping begins, so the fall is visible",
+        "Drawing: the Road visual box filled grey and the Building visual box filled tan with simple per-face shading, the COL_ boxes as thin wireframe outlines, sphere A blue and sphere B orange at their interpolated simulated positions, and no grid or plane implying a floor at Y=0",
+        "Camera: free-fly. W/S move forward/back, A/D strafe, Page Up/Page Down move up/down, arrow keys yaw and pitch (pitch clamped), speed independent of frame rate. Camera math (view and projection, world point to normalized device coordinates) is in a header examples/street_demo_camera.h with no Windows or OpenGL dependency",
+        "Initial camera chosen so that sphere A's spawn and resting positions are visible without moving the camera (suggested start: eye (0, 5, 16) looking at (0, 2, 0); adjust if the test requires). New CTest test_street_demo_camera (tests/test_street_demo_camera.cpp) uses street_demo_camera.h with the demo's initial camera and projection at aspect ratios 16:9 and 4:3 and checks that sphere A's spawn and rest centers (each offset by +/- its radius vertically), sphere B's spawn center and the road-top center (0, 1, 0) are in front of the camera and inside normalized device coordinates [-0.95, 0.95] on both axes",
+        "Keys: R resets to the start state (sphere B removed, sphere A respawned with a fresh BodyId and the 1.0 s hold); F drops sphere B from its spawn point (removing and re-adding it if present); Escape quits. Sphere B is removed automatically once its y < -50",
+        "The window title updates at least 4 times per second and shows sphere A's y with 2 decimals and the name of the COL_ box it touches (queryBoxesSphere with radius * 1.01, or 'none'), sphere B's y or 'not dropped' or 'fell out of the world', and a short key reminder",
+        "Command-line option --exit-after-frames N renders N frames and exits with code 0. It is not registered with CTest. Run once as `out/phase11-c-api/street_demo.exe --exit-after-frames 120` and record the exit code under 'other (launch smoke)'; this is not a visual check",
+        "Handoff file examples/STREET_DEMO.md and a short experimental/README.md section give: the exact launch command to paste into Git Bash from the repository root, `./out/phase11-c-api/street_demo.exe`; the build prerequisite (the section 5 build); the controls; and what should be visible on launch (grey road slab with a tan building behind it, blue sphere above the road that falls after about one second and rests on the road surface, window title showing about 'A y=1.50 on COL_Road'; pressing F drops an orange sphere in front of the road edge that falls past it and out of view)",
+        "ROADMAP.txt Phase 23 gains a 'STATUS:' block recording the automated results (build, CTest N/N, test names, launch smoke exit code) and, separately, 'Manual visual verification: PENDING (not yet observed by a person)'. The MILESTONE M1 CHECKPOINT is not marked complete",
+        "progress.txt entry lists street_demo under 'Visual checks (manual, not run)' as PENDING with the launch command and expected view",
+        "Configure+build and full CTest pass in out/phase11-c-api; the test count is exactly 1 higher than after M1-002"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Roadmap items 213-214. passes:true means the automated criteria are met; the manual visual check stays PENDING and is recorded as such. Do not claim the window was seen. 2026-12-04: automated criteria met (build PASS, CTest 93/93, launch smoke --exit-after-frames 120 exit 0). Manual visual verification of street_demo: PENDING (not observed by a person)."
+    }
+  ]
+}

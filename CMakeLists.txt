@@ -566,6 +566,10 @@ add_test(NAME test_simulation_floor_option COMMAND test_simulation_floor_option)
 add_library(street_asset STATIC examples/street_asset.cpp)
 target_link_libraries(street_asset PUBLIC phase17_simulation_world)
 
+# Phase 23 Milestone M1b: collision playground scene (host code over SimulationWorld, no OpenGL).
+add_library(street_playground STATIC examples/street_playground.cpp)
+target_link_libraries(street_playground PUBLIC street_asset)
+
 add_executable(test_street_segment tests/test_street_segment.cpp)
 target_link_libraries(test_street_segment PRIVATE street_asset)
 target_compile_definitions(test_street_segment PRIVATE
@@ -575,6 +579,39 @@ add_test(NAME test_street_segment COMMAND test_street_segment)
 add_executable(test_street_demo_camera tests/test_street_demo_camera.cpp)
 target_include_directories(test_street_demo_camera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_street_demo_camera COMMAND test_street_demo_camera)
+
+add_executable(test_street_playground tests/test_street_playground.cpp)
+target_link_libraries(test_street_playground PRIVATE street_playground)
+target_compile_definitions(test_street_playground PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_street_playground COMMAND test_street_playground)
+
+# Phase 17 collision closure: helper parity and default-path golden results.
+add_executable(test_simulation_collision_parity tests/test_simulation_collision_parity.cpp)
+target_link_libraries(test_simulation_collision_parity PRIVATE phase17_simulation_world)
+target_include_directories(test_simulation_collision_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME test_simulation_collision_parity COMMAND test_simulation_collision_parity)
+
+add_executable(test_simulation_collision_golden tests/test_simulation_collision_golden.cpp)
+target_link_libraries(test_simulation_collision_golden PRIVATE street_asset)
+target_compile_definitions(test_simulation_collision_golden PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_simulation_collision_golden COMMAND test_simulation_collision_golden)
+
+add_executable(test_simulation_shared_collision_limits tests/test_simulation_shared_collision_limits.cpp)
+target_link_libraries(test_simulation_shared_collision_limits PRIVATE phase17_simulation_world)
+target_include_directories(test_simulation_shared_collision_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME test_simulation_shared_collision_limits COMMAND test_simulation_shared_collision_limits)
+
+add_executable(test_simulation_box_broadphase_differential tests/test_simulation_box_broadphase_differential.cpp)
+target_link_libraries(test_simulation_box_broadphase_differential PRIVATE street_asset)
+target_compile_definitions(test_simulation_box_broadphase_differential PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_simulation_box_broadphase_differential COMMAND test_simulation_box_broadphase_differential)
+
+add_executable(test_simulation_removal_during_iteration tests/test_simulation_removal_during_iteration.cpp)
+target_link_libraries(test_simulation_removal_during_iteration PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_removal_during_iteration COMMAND test_simulation_removal_during_iteration)
 
 add_executable(test_simulation_force tests/test_simulation_force.cpp)
 target_link_libraries(test_simulation_force PRIVATE phase17_simulation_world)
@@ -667,7 +704,7 @@ if(WIN32)
     add_executable(simulation_replay_viewer WIN32 examples/simulation_replay_viewer.cpp)
     target_link_libraries(simulation_replay_viewer PRIVATE phase17_replay_example user32 gdi32 opengl32 shell32)
     add_executable(street_demo WIN32 examples/street_demo.cpp)
-    target_link_libraries(street_demo PRIVATE street_asset user32 gdi32 opengl32)
+    target_link_libraries(street_demo PRIVATE street_playground user32 gdi32 opengl32)
     target_compile_definitions(street_demo PRIVATE
         STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
 endif()
