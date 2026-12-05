@@ -793,6 +793,91 @@ confirmed, so the checkpoint is not marked complete)
   - The default brute-force benchmark investigation is tracked separately in Phase 17
     REMAINING and is not M1b work.
 
+MILESTONE M4a - First rotating dynamic crate, free and in zero gravity (approved by the
+maintainer 2026-12-04; first batch of the M4 direction, split as described below)
+219. Add a dynamic cube body ("crate") to the experimental world with position, unit
+     quaternion orientation, linear and angular velocity, mass and solid-cube inertia,
+     integrated in the fixed step; worlds without crates keep identical results.
+220. Add sphere-to-oriented-cube contact with a normal impulse that includes the crate's
+     angular response, conserving linear and angular momentum and not adding energy.
+221. Add deterministic headless tests in which a projectile hits a free crate through its
+     center (forward motion, negligible spin) and with an otherwise equivalent lateral
+     offset (visible spin in the predicted direction), repeatable after reset.
+222. Show the same two scenarios in the Windows street demo with the simulated
+     orientation drawn on a crate with distinguishable faces, without changing the
+     existing street and playground modes.
+223. Record automated results and manual visual verification separately; the visual
+     check stays pending until a person has observed both shots.
+Split: M4a has no gravity on crates and no crate contact with the floor, static boxes or
+other crates (adding a crate to a world with nonzero gravity is refused). M4b adds crate
+contact with the Y=0 floor, friction, resting and settling under gravity. M4c adds crate
+contact with static boxes such as COL_Road, which needs box-box contact manifolds
+(Phase 14 items 125 and 126).
+
+MILESTONE M4a CHECKPOINT
+------------------------
+From the repository root, one command opens the crate scene; one key fires the center
+shot and another the off-center shot, each from a reset scene; the headless CTests prove
+the same two shots give forward motion without spin and spin in the predicted direction,
+repeatably on this build; and a person has recorded what they saw. Automated results and
+the manual visual check are recorded separately.
+
+STATUS: STARTED (Milestone M4a automated work done; checkpoint not complete)
+- 219: experimental/SimulationWorld.{h,cpp} (additive API): DynamicBoxBody (position, unit
+  quaternion w, x, y, z, velocity, world angular velocity, half extents, mass) with
+  addDynamicBox, getDynamicBox, copyDynamicBoxes, removeDynamicBox and dynamicBoxCount; cubes
+  only, zero gravity only, shared capacity and IDs; solid-cube inertia I = m (2h)^2 / 6;
+  staged, transactional integration with reserved storage. bodyCount() keeps its meaning
+  (spheres and static boxes). Worlds without crates skip every crate path. CTest
+  test_simulation_dynamic_box (validation, IDs, get/copy/remove, exact linear motion, return
+  to the start orientation after one turn, |q| over 10,000 steps, no steady-state
+  allocation); test_simulation_collision_golden (constants unchanged),
+  test_simulation_collision_parity and both broadphase differential tests unchanged and
+  passing. Documented in experimental/README.md and experimental/PHASE17_DESIGN.md, "Dynamic
+  boxes (M4a, experimental)".
+- 220: sphere-to-oriented-cube contact (detection in the crate frame, frictionless normal
+  impulse with the angular term |r x n|^2 / I, linear positional correction, static spheres
+  as infinite mass, sleeping spheres woken). CTest test_simulation_sphere_crate_contact:
+  detection boundaries for face, edge and corner of axis-aligned and rotated crates; linear
+  and angular momentum about a fixed origin conserved and kinetic energy not increased
+  within the formula tolerances documented in PHASE17_DESIGN.md (e = 0, 0.5 and 1); off-center
+  spin equal to the closed form (relative error <= 3e-8) with the sign of r x n; a mutation
+  that removes the angular term makes the test fail.
+- 221: host scene examples/street_crate.{h,cpp} (static library street_crate) and CTest
+  test_street_crate: center shot, crate 2.4 m/s along the shot with zero spin; off-center
+  shot (0.2 m lateral offset), crate 2.29 m/s forward and 2.75 rad/s (0.44 turns/s) about +Y,
+  the mirrored shot about -Y with the same magnitude; per-step displacement within the
+  stability guidance (largest 0.133 m); 180-step hashes identical over four runs including
+  after reset (same build and machine only).
+- 222: examples/street_demo.cpp --crate (and --auto-shot center|offcenter with
+  --auto-launch-frame N for smoke runs): keys 1 and 2 fire the presets from a reset scene,
+  Space, R, camera keys; the crate is drawn from the simulated position and orientation with
+  six face colors and a stripe. Without --crate the M1 and M1b modes are unchanged. Launch
+  command, controls, numbers, limits and manual check: examples/STREET_DEMO.md, "Rotating
+  crate (Milestone M4a)". Replay: versions 1 and 2 cannot represent a crate world; future
+  requirements in experimental/REPLAY_FORMAT.md.
+- Automated results (2026-12-05, fresh configure + clean rebuild, MSVC cl 19.51.36260 x64
+  Release, CMake 3.31.5, Ninja 1.12.1, out/phase11-c-api): configure+build PASS (268 build
+  steps); CTest 102/102 PASS (new in M4a: test_simulation_dynamic_box,
+  test_simulation_sphere_crate_contact, test_street_crate); launch smoke
+  `street_demo.exe --exit-after-frames 120`, `--playground --exit-after-frames 240`,
+  `--crate --exit-after-frames 240`, `--crate --auto-shot center --auto-launch-frame 30
+  --exit-after-frames 300` and `--crate --auto-shot offcenter --auto-launch-frame 30
+  --exit-after-frames 300` each exit code 0 (exit code only; not a visual check).
+- 223: Manual visual verification: PENDING (not yet observed by a person).
+- REMAINING:
+  - A person runs `street_demo.exe --crate`, follows 'Your first crate shots (manual check)'
+    in examples/STREET_DEMO.md and records what they saw; only then can the MILESTONE M4a
+    CHECKPOINT be marked complete.
+  - M4b: crate contact with the Y=0 floor (multiple contact points), friction, resting,
+    settling and crate sleeping under gravity.
+  - M4c: crate contact with static boxes such as COL_Road and crate-crate contact, which
+    need box-box contact manifolds (Phase 14 items 125 and 126).
+  - Non-cube boxes (need the gyroscopic term); crate commands (velocity, impulse, position)
+    and crate queries.
+  - The default brute-force benchmark investigation is tracked separately in Phase 17
+    REMAINING and is not M4a work.
+
 FUTURE MILESTONES (direction only; not active work)
 - M2: headless runtime on Linux and Android. Configure without the eight sibling
   repositories, then run the world tests on Linux and on an Android device (Phase 13).

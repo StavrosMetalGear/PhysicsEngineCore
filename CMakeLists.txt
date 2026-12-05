@@ -570,6 +570,14 @@ target_link_libraries(street_asset PUBLIC phase17_simulation_world)
 add_library(street_playground STATIC examples/street_playground.cpp)
 target_link_libraries(street_playground PUBLIC street_asset)
 
+# Phase 23 Milestone M4a: rotating-crate scene (host code over SimulationWorld, no OpenGL).
+add_library(street_crate STATIC examples/street_crate.cpp)
+target_link_libraries(street_crate PUBLIC street_asset)
+
+# Milestone M5a: Unreal-independent crate bridge (unit, axis and orientation conversion; no Unreal headers).
+add_library(crate_unreal_bridge STATIC examples/crate_unreal_bridge.cpp)
+target_link_libraries(crate_unreal_bridge PUBLIC street_crate)
+
 add_executable(test_street_segment tests/test_street_segment.cpp)
 target_link_libraries(test_street_segment PRIVATE street_asset)
 target_compile_definitions(test_street_segment PRIVATE
@@ -585,6 +593,30 @@ target_link_libraries(test_street_playground PRIVATE street_playground)
 target_compile_definitions(test_street_playground PRIVATE
     STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
 add_test(NAME test_street_playground COMMAND test_street_playground)
+
+# Milestone M4a: dynamic cube bodies in the experimental world.
+add_executable(test_simulation_dynamic_box tests/test_simulation_dynamic_box.cpp)
+target_link_libraries(test_simulation_dynamic_box PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_dynamic_box COMMAND test_simulation_dynamic_box)
+add_executable(test_simulation_sphere_crate_contact tests/test_simulation_sphere_crate_contact.cpp)
+target_link_libraries(test_simulation_sphere_crate_contact PRIVATE phase17_simulation_world)
+add_test(NAME test_simulation_sphere_crate_contact COMMAND test_simulation_sphere_crate_contact)
+add_executable(test_street_crate tests/test_street_crate.cpp)
+target_link_libraries(test_street_crate PRIVATE street_crate)
+target_compile_definitions(test_street_crate PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_street_crate COMMAND test_street_crate)
+add_executable(test_crate_unreal_bridge tests/test_crate_unreal_bridge.cpp)
+target_link_libraries(test_crate_unreal_bridge PRIVATE crate_unreal_bridge)
+target_compile_definitions(test_crate_unreal_bridge PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
+add_test(NAME test_crate_unreal_bridge COMMAND test_crate_unreal_bridge)
+add_executable(crate_unreal_reference examples/crate_unreal_reference.cpp)
+target_link_libraries(crate_unreal_reference PRIVATE street_crate)
+target_compile_definitions(crate_unreal_reference PRIVATE
+    STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb"
+    CRATE_UNREAL_REFERENCE_CSV="${CMAKE_CURRENT_BINARY_DIR}/crate_unreal_reference.csv")
+add_test(NAME test_crate_unreal_reference COMMAND crate_unreal_reference)
 
 # Phase 17 collision closure: helper parity and default-path golden results.
 add_executable(test_simulation_collision_parity tests/test_simulation_collision_parity.cpp)
@@ -704,7 +736,7 @@ if(WIN32)
     add_executable(simulation_replay_viewer WIN32 examples/simulation_replay_viewer.cpp)
     target_link_libraries(simulation_replay_viewer PRIVATE phase17_replay_example user32 gdi32 opengl32 shell32)
     add_executable(street_demo WIN32 examples/street_demo.cpp)
-    target_link_libraries(street_demo PRIVATE street_playground user32 gdi32 opengl32)
+    target_link_libraries(street_demo PRIVATE street_playground street_crate user32 gdi32 opengl32)
     target_compile_definitions(street_demo PRIVATE
         STREET_SEGMENT_GLB_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/street/street_segment.glb")
 endif()

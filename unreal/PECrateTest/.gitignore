@@ -1,0 +1,8 @@
+# Unreal build outputs and caches (PECrateTest project only; the root .gitignore is not edited)
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.VC.db

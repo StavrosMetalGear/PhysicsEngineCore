@@ -33,6 +33,41 @@ bool storeFloat(double value, float& result)
 	return true;
 }
 
+// Largest accepted deviation of a dynamic box orientation's length from 1 on insertion.
+constexpr double orientationTolerance = 1e-4;
+
+double quaternionLength(const std::array<float, 4>& q)
+{
+	double sum = 0.0;
+	for (float value : q) sum += static_cast<double>(value) * value;
+	return std::sqrt(sum);
+}
+
+// Writes q / |q| (computed in double) to `result`; false if the length is zero or not finite.
+bool normalizeQuaternion(const std::array<double, 4>& q, std::array<float, 4>& result)
+{
+	double sum = 0.0;
+	for (double value : q) sum += value * value;
+	const double length = std::sqrt(sum);
+	if (!std::isfinite(length) || length == 0.0) return false;
+	std::array<float, 4> normalized{};
+	for (std::size_t index = 0; index < 4; ++index) {
+		if (!storeFloat(q[index] / length, normalized[index])) return false;
+	}
+	result = normalized;
+	return true;
+}
+
+bool validDynamicBox(const DynamicBoxBody& body)
+{
+	for (float value : body.orientation) if (!std::isfinite(value)) return false;
+	if (!finiteVector(body.position) || !finiteVector(body.velocity) || !finiteVector(body.angularVelocity) ||
+		!finiteVector(body.halfExtents) || !std::isfinite(body.mass) || body.mass <= 0.0f) return false;
+	for (float extent : body.halfExtents) if (extent <= 0.0f) return false;
+	if (body.halfExtents[0] != body.halfExtents[1] || body.halfExtents[0] != body.halfExtents[2]) return false;
+	return std::fabs(quaternionLength(body.orientation) - 1.0) <= orientationTolerance;
+}
+
 // Relative contact margin for wake checks: resting contacts are separated by float rounding,
 // so a sleeping sphere counts as touching within 1% of its radius.
 constexpr double wakeMarginFraction = 0.01;
@@ -191,6 +226,120 @@ bool resolveBox(SphereBody& sphere, const StaticBox& box, float restitution, flo
 	return true;
 }
 
+// Rotation matrix (row-major, body to world) of a unit quaternion (w, x, y, z), in double.
+std::array<std::array<double, 3>, 3> rotationMatrix(const std::array<float, 4>& q)
+{
+	const double w = q[0], x = q[1], y = q[2], z = q[3];
+	return {{
+		{1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)},
+		{2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)},
+		{2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)}}};
+}
+
+// Sphere-crate contact geometry in world frame: unit normal from the crate toward the sphere,
+// contact point relative to the crate center, and penetration depth (>= 0 when touching).
+struct CrateContact {
+	std::array<double, 3> normal;
+	std::array<double, 3> arm;
+	double penetration;
+};
+
+// Detection in the crate's local frame: the sphere center is moved into the crate frame by the
+// inverse orientation and clamped to the half extents. Touching (distance == radius) counts as
+// contact, as for static boxes. A center inside or on the cube exits through the nearest face;
+// ties are resolved in X, Y, Z order with the minimum face before the maximum face.
+bool findCrateContact(const SphereBody& sphere, const DynamicBoxBody& crate, CrateContact& contact)
+{
+	const auto rotation = rotationMatrix(crate.orientation);
+	std::array<double, 3> offset{};
+	for (std::size_t axis = 0; axis < 3; ++axis) offset[axis] = static_cast<double>(sphere.position[axis]) - crate.position[axis];
+	std::array<double, 3> local{};
+	for (std::size_t axis = 0; axis < 3; ++axis)
+		local[axis] = rotation[0][axis] * offset[0] + rotation[1][axis] * offset[1] + rotation[2][axis] * offset[2];
+	std::array<double, 3> closest{};
+	std::array<double, 3> localNormal{};
+	double distanceSquared = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double extent = crate.halfExtents[axis];
+		closest[axis] = (std::max)(-extent, (std::min)(local[axis], extent));
+		localNormal[axis] = local[axis] - closest[axis];
+		distanceSquared += localNormal[axis] * localNormal[axis];
+	}
+	const double radius = sphere.radius;
+	if (distanceSquared > radius * radius) return false;
+	if (distanceSquared > 0.0) {
+		const double distance = std::sqrt(distanceSquared);
+		for (double& value : localNormal) value /= distance;
+		contact.penetration = radius - distance;
+	} else {
+		double nearest = std::numeric_limits<double>::infinity();
+		std::size_t selected = 0;
+		double sign = -1.0;
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			const double extent = crate.halfExtents[axis];
+			const double lower = local[axis] + extent;
+			const double upper = extent - local[axis];
+			if (lower < nearest) { nearest = lower; selected = axis; sign = -1.0; }
+			if (upper < nearest) { nearest = upper; selected = axis; sign = 1.0; }
+		}
+		localNormal = {};
+		localNormal[selected] = sign;
+		closest = local;
+		closest[selected] = sign * crate.halfExtents[selected];
+		contact.penetration = nearest + radius;
+	}
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		contact.normal[axis] = rotation[axis][0] * localNormal[0] + rotation[axis][1] * localNormal[1] + rotation[axis][2] * localNormal[2];
+		contact.arm[axis] = rotation[axis][0] * closest[0] + rotation[axis][1] * closest[1] + rotation[axis][2] * closest[2];
+	}
+	return true;
+}
+
+std::array<double, 3> cross(const std::array<double, 3>& a, const std::array<double, 3>& b)
+{
+	return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+// Frictionless sphere-crate response (see PHASE17_DESIGN.md, "Dynamic boxes (M4a, experimental)"):
+// j = -(1 + e) vn / (1/m_s + 1/m_c + I_c^-1 |r x n|^2), with vn the normal speed of the sphere
+// relative to the crate's contact-point velocity v_c + w_c x r, and I_c = m_c (2h)^2 / 6 for a cube.
+// A static sphere has 1/m_s = 0. Positional correction is linear only, split by inverse mass.
+bool resolveCrate(SphereBody& sphere, DynamicBoxBody& crate, float restitution, float bounceThreshold)
+{
+	CrateContact contact{};
+	if (!findCrateContact(sphere, crate, contact)) return true;
+	const std::array<double, 3>& n = contact.normal;
+	const std::array<double, 3>& r = contact.arm;
+	const double sphereInverseMass = sphere.isStatic ? 0.0 : 1.0 / static_cast<double>(sphere.mass);
+	const double crateInverseMass = 1.0 / static_cast<double>(crate.mass);
+	const double side = 2.0 * static_cast<double>(crate.halfExtents[0]);
+	const double crateInverseInertia = 6.0 / (static_cast<double>(crate.mass) * side * side);
+	const std::array<double, 3> spin{crate.angularVelocity[0], crate.angularVelocity[1], crate.angularVelocity[2]};
+	const std::array<double, 3> pointSpin = cross(spin, r);
+	double normalSpeed = 0.0;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		const double pointVelocity = static_cast<double>(crate.velocity[axis]) + pointSpin[axis];
+		normalSpeed += (static_cast<double>(sphere.velocity[axis]) - pointVelocity) * n[axis];
+	}
+	const std::array<double, 3> armCrossNormal = cross(r, n);
+	double armSquared = 0.0;
+	for (double value : armCrossNormal) armSquared += value * value;
+	const double bounce = -normalSpeed >= bounceThreshold ? restitution : 0.0;
+	const double impulse = normalSpeed < 0.0 ?
+		-(1.0 + bounce) * normalSpeed / (sphereInverseMass + crateInverseMass + crateInverseInertia * armSquared) : 0.0;
+	const double inverseMassSum = sphereInverseMass + crateInverseMass;
+	const double sphereShare = sphereInverseMass / inverseMassSum;
+	const double crateShare = crateInverseMass / inverseMassSum;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		if (!storeFloat(static_cast<double>(sphere.position[axis]) + contact.penetration * sphereShare * n[axis], sphere.position[axis]) ||
+			!storeFloat(static_cast<double>(crate.position[axis]) - contact.penetration * crateShare * n[axis], crate.position[axis]) ||
+			!storeFloat(static_cast<double>(sphere.velocity[axis]) + impulse * sphereInverseMass * n[axis], sphere.velocity[axis]) ||
+			!storeFloat(static_cast<double>(crate.velocity[axis]) - impulse * crateInverseMass * n[axis], crate.velocity[axis]) ||
+			!storeFloat(spin[axis] - impulse * crateInverseInertia * armCrossNormal[axis], crate.angularVelocity[axis])) return false;
+	}
+	return true;
+}
+
 }
 
 SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, std::array<float, 3> gravity,
@@ -210,6 +359,8 @@ SimulationWorld::SimulationWorld(std::size_t capacity, float fixedStepSeconds, s
 	bodies_.reserve(capacity_);
 	boxes_.reserve(capacity_);
 	staged_.reserve(capacity_);
+	dynamicBoxes_.reserve(capacity_);
+	stagedDynamicBoxes_.reserve(capacity_);
 	if (sleep_.enabled) {
 		stagedSleep_.reserve(capacity_);
 		wakeQueue_.reserve(capacity_);
@@ -289,7 +440,7 @@ bool SimulationWorld::isSphereSleeping(BodyId id, bool& sleeping) const
 
 BodyId SimulationWorld::addSphere(const SphereBody& body)
 {
-	if (!validBody(body) || bodies_.size() + boxes_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
+	if (!validBody(body) || bodies_.size() + boxes_.size() + dynamicBoxes_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
 	const BodyId id = nextId_;
 	if (sleep_.enabled) wakeTouchingSphere(body);
 	bodies_.push_back({id, body, {}});
@@ -299,7 +450,7 @@ BodyId SimulationWorld::addSphere(const SphereBody& body)
 
 BodyId SimulationWorld::addStaticBox(const StaticBox& box)
 {
-	if (!finiteVector(box.minimum) || !finiteVector(box.maximum) || bodies_.size() + boxes_.size() >= capacity_ || nextId_ == invalidBodyId)
+	if (!finiteVector(box.minimum) || !finiteVector(box.maximum) || bodies_.size() + boxes_.size() + dynamicBoxes_.size() >= capacity_ || nextId_ == invalidBodyId)
 		return invalidBodyId;
 	for (std::size_t axis = 0; axis < 3; ++axis) if (box.minimum[axis] >= box.maximum[axis]) return invalidBodyId;
 	const BodyId id = nextId_;
@@ -709,6 +860,74 @@ bool SimulationWorld::removeSphere(BodyId id)
 	return false;
 }
 
+BodyId SimulationWorld::addDynamicBox(const DynamicBoxBody& body)
+{
+	if (!validDynamicBox(body) || gravity_[0] != 0.0f || gravity_[1] != 0.0f || gravity_[2] != 0.0f ||
+		bodies_.size() + boxes_.size() + dynamicBoxes_.size() >= capacity_ || nextId_ == invalidBodyId) return invalidBodyId;
+	DynamicBoxBody stored = body;
+	const std::array<double, 4> orientation{body.orientation[0], body.orientation[1], body.orientation[2], body.orientation[3]};
+	if (!normalizeQuaternion(orientation, stored.orientation)) return invalidBodyId;
+	const BodyId id = nextId_;
+	dynamicBoxes_.push_back({id, stored});
+	nextId_ = id == std::numeric_limits<BodyId>::max() ? invalidBodyId : id + 1;
+	return id;
+}
+
+bool SimulationWorld::getDynamicBox(BodyId id, DynamicBoxBody& body) const
+{
+	for (const DynamicBoxEntry& entry : dynamicBoxes_) if (entry.id == id) { body = entry.body; return true; }
+	return false;
+}
+
+bool SimulationWorld::copyDynamicBoxes(DynamicBoxSnapshot* results, std::size_t resultCapacity, std::size_t& totalBoxes) const
+{
+	if (resultCapacity != 0 && results == nullptr) return false;
+	std::size_t count = 0;
+	for (const DynamicBoxEntry& entry : dynamicBoxes_) {
+		if (count == resultCapacity) break;
+		results[count++] = {entry.id, entry.body};
+	}
+	totalBoxes = dynamicBoxes_.size();
+	return true;
+}
+
+bool SimulationWorld::removeDynamicBox(BodyId id)
+{
+	for (auto entry = dynamicBoxes_.begin(); entry != dynamicBoxes_.end(); ++entry) {
+		if (entry->id == id) {
+			dynamicBoxes_.erase(entry);
+			return true;
+		}
+	}
+	return false;
+}
+
+std::size_t SimulationWorld::dynamicBoxCount() const noexcept
+{
+	return dynamicBoxes_.size();
+}
+
+// Free motion of a dynamic cube for one step. Gravity is zero by validation, so the linear
+// velocity is unchanged; the position update matches the sphere integration in float. The
+// orientation follows q += 0.5 * dt * (0, w) * q (computed in double), then is renormalized.
+// For a cube the inertia is isotropic, so the angular velocity is constant between contacts.
+bool SimulationWorld::advanceDynamicBox(const DynamicBoxBody& current, DynamicBoxBody& next) const
+{
+	next = current;
+	for (std::size_t axis = 0; axis < 3; ++axis) next.position[axis] += next.velocity[axis] * fixedStepSeconds_;
+	if (!finiteVector(next.position)) return false;
+	const double w = current.orientation[0], x = current.orientation[1], y = current.orientation[2], z = current.orientation[3];
+	const double ax = current.angularVelocity[0], ay = current.angularVelocity[1], az = current.angularVelocity[2];
+	const double half = 0.5 * static_cast<double>(fixedStepSeconds_);
+	// (0, a) * (w, v) = (-a . v, w a + a x v)
+	const std::array<double, 4> rotated{
+		w + half * (-(ax * x + ay * y + az * z)),
+		x + half * (w * ax + (ay * z - az * y)),
+		y + half * (w * ay + (az * x - ax * z)),
+		z + half * (w * az + (ax * y - ay * x))};
+	return normalizeQuaternion(rotated, next.orientation);
+}
+
 bool SimulationWorld::advance(const SphereBody& current, SphereBody& next) const
 {
 	next = current;
@@ -896,6 +1115,14 @@ bool SimulationWorld::step()
 		staged_.push_back(next);
 		if (sleepEnabled) stagedSleep_.push_back(entry.sleep);
 	}
+	stagedDynamicBoxes_.clear();
+	if (!dynamicBoxes_.empty()) {
+		DynamicBoxBody nextBox{};
+		for (const DynamicBoxEntry& entry : dynamicBoxes_) {
+			if (!advanceDynamicBox(entry.body, nextBox)) return false;
+			stagedDynamicBoxes_.push_back(nextBox);
+		}
+	}
 	for (unsigned int iteration = 0; iteration < contactIterations_; ++iteration) {
 		if (broadphase_.enabled) {
 			if (!resolvePairsSweep(sleepEnabled)) return false;
@@ -924,6 +1151,21 @@ bool SimulationWorld::step()
 				continue;
 			}
 			for (const BoxEntry& box : boxes_) if (!resolveBox(staged_[index], box.box, restitution_, bounceThreshold_)) return false;
+		}
+		// Sphere-crate pass (M4a): spheres in insertion order, then crates in insertion order, brute
+		// force regardless of the broadphase setting. Skipped entirely without crates. A sleeping
+		// sphere that a crate touches wakes and is resolved like an awake sphere.
+		if (!stagedDynamicBoxes_.empty()) {
+			for (std::size_t index = 0; index < staged_.size(); ++index) {
+				for (DynamicBoxBody& crate : stagedDynamicBoxes_) {
+					if (sleepEnabled && stagedSleep_[index].sleeping) {
+						CrateContact contact{};
+						if (!findCrateContact(staged_[index], crate, contact)) continue;
+						wake(stagedSleep_[index]);
+					}
+					if (!resolveCrate(staged_[index], crate, restitution_, bounceThreshold_)) return false;
+				}
+			}
 		}
 		for (std::size_t index = 0; index < staged_.size(); ++index) {
 			if (sleepEnabled && stagedSleep_[index].sleeping) continue;
@@ -959,6 +1201,7 @@ bool SimulationWorld::step()
 		bodies_[index].body = staged_[index];
 		if (sleepEnabled) bodies_[index].sleep = stagedSleep_[index];
 	}
+	for (std::size_t index = 0; index < stagedDynamicBoxes_.size(); ++index) dynamicBoxes_[index].body = stagedDynamicBoxes_[index];
 	++stepCount_;
 	return true;
 }

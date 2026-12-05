@@ -66,6 +66,9 @@ maximum corners). Body type is fixed at creation.
       that are skipped do not overlap and would be no-ops.
    2. **Box contacts.** For each staged sphere in insertion order, each static box in box
       insertion order.
+   2b. **Crate contacts** (M4a; only when the world has a dynamic box). For each staged
+      sphere in insertion order, each crate in insertion order (see "Dynamic boxes (M4a,
+      experimental)").
    3. **Floor.** Each dynamic sphere at or below its radius is projected to Y=radius and
       its downward velocity removed or reflected.
 3. **Sleep update** (only when sleeping is enabled): quiet-step counters and sleep
@@ -639,6 +642,106 @@ equality with a reference world that never held the removed bodies after each of
 61 steps. A temporary swap-remove mutation of `removeSphere` makes it fail. Gravity,
 contacts and sleeping are covered by `test_simulation_world`,
 `test_simulation_contacts` and `test_simulation_sleeping` and are not re-tested there.
+
+## Dynamic boxes (M4a, experimental)
+
+Milestone M4a, batch 1 (decision recorded in `scripts/ralph/prd.json` design decisions,
+2026-12-04): the first rotating body is a free dynamic cube in a zero-gravity world.
+
+- State: `DynamicBoxBody` holds position (m), orientation (unit quaternion w, x, y, z,
+  local to world), linear velocity (m/s), angular velocity (rad/s, world frame), half
+  extents (m) and mass (kg). Crates share capacity and the ID counter with spheres and
+  static boxes. `bodyCount()` keeps counting spheres and static boxes only;
+  `dynamicBoxCount()` counts crates.
+- Cube only: all three half extents must be exactly equal. For a solid cube of half extent
+  h, I = m (2h)^2 / 6 about every axis through the center, so the world inverse inertia is
+  the scalar 1/I in every orientation and the free-rotation equation has no gyroscopic
+  term. Constant angular velocity between contacts is then exact; cuboids would need the
+  inertia tensor rotated per step and the gyroscopic term, which this batch does not have.
+- Zero gravity only: `addDynamicBox` refuses when any gravity component is nonzero,
+  because crates have no floor or static-box contact yet (M4b lifts this).
+- Validation: non-finite values, mass <= 0, half extent <= 0, non-cube extents, an
+  orientation length further than 1e-4 from 1, nonzero gravity or full capacity refuse
+  the add and leave the world unchanged. Accepted orientations are normalized.
+- Integration (step phase 1b, after the sphere integration and before the contact
+  iterations): position += velocity * dt in float; orientation q += 0.5 * dt * (0, w) * q
+  in double, renormalized and stored as float. Over one full turn at 360 steps per turn
+  the accumulated angle error is below 1e-3 rad and |q| stays within 1e-5 of 1 over
+  10,000 steps (tested).
+- Transactions: crate state is staged in storage reserved at construction and committed
+  together with the spheres. A non-finite result fails the step with no change to any
+  body, sleep state or `stepCount`.
+- Defaults: with no crate the crate loops are empty, so every existing result is
+  unchanged (golden, parity, differential and playground tests run unchanged).
+- Unsupported in this batch: non-cube boxes; gravity; crate-floor, crate-static-box and
+  crate-crate contact; friction, damping, resting, settling and sleeping of crates;
+  commands on crates; crates in queries; replay and checkpoints of worlds with crates.
+  Sphere-crate contact (RB-002) is described below.
+
+### Sphere-crate contact (M4a RB-002)
+
+- Ordering: in every contact iteration, after the sphere-sphere and sphere-box passes and
+  before the floor pass, each staged sphere (insertion order) is resolved against each
+  staged crate (insertion order). Brute force regardless of `BroadphaseConfiguration`
+  (the test checks bitwise-identical traces with the broadphase on and off). The pass is
+  skipped when there is no crate, so worlds without crates are unchanged.
+- Detection, in the crate frame and in double: `p = R^T (x_s - x_c)` with R the rotation
+  matrix of the stored quaternion; `c = clamp(p, -h, h)`; contact when
+  `|p - c|^2 <= r^2` (touching included). Outside: `n_local = (p - c) / |p - c|`, depth
+  `r - |p - c|`. Center inside or on the cube: the nearest face, ties in X, Y, Z order and
+  minimum face before maximum face (strict `<`, as `resolveBox`); `c` is p moved onto
+  that face, depth `face distance + r`. World normal `n = R n_local` (from the crate toward
+  the sphere), arm `r = R c` (contact point relative to the crate center).
+- Response (frictionless): `vn = (v_s - (v_c + w_c x r)) . n`; `e_eff = e` if
+  `-vn >= bounceThreshold`, else 0; if `vn < 0`,
+  `j = -(1 + e_eff) vn / (1/m_s + 1/m_c + |r x n|^2 / I)` with `I = m_c (2h)^2 / 6`,
+  otherwise `j = 0`. Updates: `v_s += j n / m_s`, `v_c -= j n / m_c`,
+  `w_c -= (r x n) j / I`. Static spheres use `1/m_s = 0`. Positional correction is linear
+  only: `x_s += depth * (1/m_s) / (1/m_s + 1/m_c) * n`, `x_c -= depth * (1/m_c) / (...) * n`.
+  All arithmetic in double, each result stored to float (`storeFloat`; a non-finite or
+  out-of-range result fails the step).
+- Sleep: a sleeping sphere that the detection reports as touching a crate is woken and
+  resolved in the same iteration (no 1% wake margin; the margin is only for command and
+  structural wake checks). A sleeper in lasting contact with a crate is woken every step.
+- Invariants: for an outside contact `x_s - (x_c + r)` is parallel to n, so the impulse
+  pair conserves linear momentum and angular momentum about any fixed point O, also with
+  the corrected positions. Kinetic energy does not increase for `e <= 1`. The linear
+  positional correction keeps the center of mass, but changes the orbital angular
+  momentum about O by `mu * delta * n x (v_s - v_c)` (mu the reduced mass, delta the depth
+  resolved); this is zero when the relative velocity is along n (centered face hits).
+- Tolerances used by `test_simulation_sphere_crate_contact` (epsilon = FLT_EPSILON,
+  S = steps since the last step before contact, iters = 4 contact iterations):
+  - linear momentum: `2 * epsilon * (S * iters + 1) * M`, M = max of
+    `m_s |v_s| + m_c |v_c|` over the interval (float rounding of each stored velocity,
+    k = 2 covering both bodies and the vector norm);
+  - angular momentum about O: `2 * epsilon * (S * (iters + 1) + 1) * Lambda + C_corr`,
+    Lambda = max of `sum_b (|x_b| + |x_b - O|) m_b |v_b| + I |w_c|` (position rounding
+    relative to |x_b| times momentum, velocity rounding times the lever |x_b - O|), and
+    `C_corr = sum_i mu (u_{i-1} + |w_{i-1}| h sqrt(3)) dt |n_i x (v_s - v_c)_i|`, with
+    `u = |v_s - v_c|`. The first factor bounds the depth resolved in step i (the relative
+    approach in one step, including the crate corner speed); the second is the
+    tangential relative speed at the end of the step, with n_i the test's own reference
+    normal. This is the bound on the correction effect described above, not a free
+    constant;
+  - kinetic energy (may not increase): `4 * epsilon * (S * iters + 1) * K_before`.
+  Measured on this machine (MSVC x64 Release): |dP| <= 1.2e-7 (tolerance >= 4.8e-6);
+  |dL| <= 3e-7 for face hits along the normal (tolerance about 3e-5, C_corr = 0) and
+  0.048-0.057 for edge hits and the 30-degree crate (tolerance 0.185-0.43, dominated by
+  C_corr); dK <= 4.8e-7 for e = 1 (tolerance 1.9e-5). The off-center face hits match the
+  closed-form single-contact spin within 3e-8 relative; +d and -d mirror exactly.
+- Limits: frictionless, so a sphere grazing a face (relative velocity along the face)
+  does not spin the crate; no rotational positional correction; one contact point per
+  sphere-crate pair; crates ignore the floor, static boxes and other crates; tunneling is
+  possible above the stability guidance (`|v| dt + |w| dt h sqrt(3)` at or below the
+  smallest radius or half extent involved).
+
+Evidence: `test_simulation_dynamic_box`, `test_simulation_sphere_crate_contact`
+(detection boundary at touching and one float step either side for a face, edge and
+corner of an axis-aligned and three rotated crates; center-inside tie rule; conservation
+for centered, +d, -d, edge and rotated-crate hits at e = 0, 0.5, 1; closed-form spin;
+separating and bounce-threshold behaviour; sleeping-sphere wake; static sphere as infinite
+mass). Mutation check (RB-002): removing the angular term from the impulse denominator
+makes the test fail (closed-form spin, relative error 0.125).
 
 ## Deferred domains
 

@@ -33,6 +33,24 @@ struct BoxSnapshot {
 	StaticBox box;
 };
 
+// Dynamic cube ("crate"), M4a experimental. Orientation is a unit quaternion (w, x, y, z) mapping
+// the cube's local frame to the world frame; angular velocity is in the world frame (rad/s).
+// Cubes only (all half extents equal) and only in zero-gravity worlds in this batch; see
+// experimental/README.md, "Dynamic boxes (M4a, experimental)".
+struct DynamicBoxBody {
+	std::array<float, 3> position;
+	std::array<float, 4> orientation; // unit quaternion w, x, y, z
+	std::array<float, 3> velocity;
+	std::array<float, 3> angularVelocity; // world frame, rad/s
+	std::array<float, 3> halfExtents;
+	float mass = 1.0f;
+};
+
+struct DynamicBoxSnapshot {
+	BodyId id;
+	DynamicBoxBody body;
+};
+
 struct SphereOverlapPair {
 	BodyId first;
 	BodyId second;
@@ -152,8 +170,16 @@ public:
 	bool setSpherePosition(BodyId id, const std::array<float, 3>& position);
 	bool removeSphere(BodyId id);
 	bool isSphereSleeping(BodyId id, bool& sleeping) const;
+	// Dynamic cubes (M4a). They share capacity and the ID sequence with spheres and static boxes.
+	BodyId addDynamicBox(const DynamicBoxBody& body);
+	bool getDynamicBox(BodyId id, DynamicBoxBody& body) const;
+	bool copyDynamicBoxes(DynamicBoxSnapshot* results, std::size_t resultCapacity, std::size_t& totalBoxes) const;
+	bool removeDynamicBox(BodyId id);
+	std::size_t dynamicBoxCount() const noexcept;
 	bool step();
 	WorldConfiguration configuration() const noexcept;
+	// Spheres plus static boxes. Dynamic boxes are not counted (use dynamicBoxCount()), but they do
+	// use world capacity.
 	std::size_t bodyCount() const noexcept;
 	std::uint64_t stepCount() const noexcept;
 
@@ -170,6 +196,10 @@ private:
 	struct BoxEntry {
 		BodyId id;
 		StaticBox box;
+	};
+	struct DynamicBoxEntry {
+		BodyId id;
+		DynamicBoxBody body;
 	};
 
 	// Conservative sphere bounds for the candidate pass: computed in double, widened outward, then
@@ -188,6 +218,7 @@ private:
 	};
 
 	bool advance(const SphereBody& current, SphereBody& next) const;
+	bool advanceDynamicBox(const DynamicBoxBody& current, DynamicBoxBody& next) const;
 	bool resolvePair(std::size_t first, std::size_t second, bool sleepEnabled);
 	bool resolvePairsSweep(bool sleepEnabled);
 	void gatherCandidates(std::size_t first, std::size_t after, double displacement, double maxWidth);
@@ -221,6 +252,8 @@ private:
 	std::vector<std::size_t> candidates_;
 	std::vector<BoxSweepEntry> boxSweep_;
 	double boxSweepWidth_ = 0.0;
+	std::vector<DynamicBoxEntry> dynamicBoxes_;
+	std::vector<DynamicBoxBody> stagedDynamicBoxes_;
 };
 
 }

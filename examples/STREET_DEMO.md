@@ -178,3 +178,123 @@ Launch with the command above and, without moving the camera, confirm:
 To record the observation, write what you saw (each point confirmed or what differed, plus the date)
 under the Phase 23 MILESTONE M1b STATUS in `ROADMAP.txt` or in this section. Until a person has
 done that, the M1b manual visual check stays PENDING.
+
+## Rotating crate (Milestone M4a)
+
+`street_demo --crate` opens the same window on a rotating-crate scene: one cube crate floats in
+zero gravity above the road, key 1 fires a projectile through the center of the crate face and key 2
+fires the same shot shifted sideways, so you can compare a crate that glides away without turning
+with one that spins. The crate is the first rotating body of the experimental `SimulationWorld`
+(orientation, angular velocity, solid-cube inertia and sphere-to-oriented-cube contact, see
+`experimental/README.md`, "Dynamic boxes (M4a, experimental)"). The scene is host code
+(`examples/street_crate.{h,cpp}`); plain `street_demo.exe` and `--playground` keep their behaviour
+described above. It is a prototype, not a product.
+
+### Launch
+
+Paste into Git Bash from the repository root (after the build prerequisite above):
+
+```bash
+./out/phase11-c-api/street_demo.exe --crate
+```
+
+Optional arguments, combinable with `--crate`: a first-argument `.glb` path, `--exit-after-frames N`
+(launch smoke only), and the pair `--auto-shot center|offcenter --auto-launch-frame N` (performs
+exactly the key 1 or key 2 action once when frame N is rendered; for automated smoke runs, it does
+not check what is drawn). `--crate` and `--playground` cannot be combined; the program then shows
+the usage message and exits with code 1.
+
+### Controls
+
+| Key | Action |
+| --- | --- |
+| 1 | reset the scene and the starting camera, then fire the center shot |
+| 2 | reset the scene and the starting camera, then fire the off-center shot (start point 0.2 m to the right) |
+| Space | launch a projectile from 1 m ahead of the camera along the view direction (a free shot) |
+| R | reset: rebuild the scene (crate at rest at its start pose, projectiles removed) and restore the starting camera |
+| W / S, A / D | move forward / back, strafe left / right |
+| Page Up / Page Down | move up / down |
+| Arrow keys | yaw and pitch (pitch clamped to ±85°) |
+| Escape | quit |
+
+Keys 1, 2, Space and R act on the first press only (holding a key does not repeat). F, Z and X are
+not used in crate mode. Keys act only while the window has focus. The window title shows the crate
+speed (m/s), the crate spin (rad/s and turns per second), the last shot (`none`, `center`,
+`off-center` or `free`, with `(blocked)` if the start point was occupied and nothing was added),
+the projectiles in use / 8 and the key list. The crosshair marks the launch direction; projectiles
+fly in straight lines (no gravity).
+
+### Scene numbers
+
+All numbers are `constexpr` in `examples/street_crate.h`.
+
+- World: fixed step 1/60 s (same accumulator, 8-step cap and interpolation as M1), gravity exactly
+  zero, 4 contact iterations, restitution 0.5 for contacts closing faster than the 1.0 m/s bounce
+  threshold, floor enabled at Y = 0 (it affects spheres only; drawn as a green ground plane with a
+  2 m grid), no sleeping, brute-force contacts, the street `COL_` boxes as static boxes.
+- Crate: a 1 m cube (half extent 0.5 m), 2 kg, inertia I = m (2h)² / 6 = 1/3 kg m², centered at
+  (5, 3, 0), 2 m above the road top, at rest and axis-aligned after every reset. Faces: +X red
+  (right), −X cyan (left), +Y yellow (top), −Y purple (bottom), +Z blue (facing the starting camera),
+  −Z orange; dark edges and a white stripe that runs around the crate's X axis on its right half,
+  so it appears as a vertical white band on the right part of the blue face.
+- Projectiles: radius 0.25 m, 0.5 kg, 8 m/s, magenta, started 1 m ahead of the eye. At most 8 at
+  once (the oldest is removed when a 9th is launched); a projectile farther than 60 m horizontally
+  from the origin is removed after the step. The crate is never removed.
+- Starting camera: eye (5, 3, 7) looking at the crate center along −Z exactly, so its right vector
+  is +X.
+- Center shot (key 1): start (5, 3, 6), along −Z. It touches the blue face at step 40 (about 0.67 s).
+  Closed form and headless result: impulse 4.8 N s, crate 2.4 m/s straight along −Z (away from you),
+  spin 0; the projectile rebounds toward you at 1.6 m/s.
+- Off-center shot (key 2): start (5.2, 3, 6), same speed and direction, contact at step 40. Impulse
+  12 / 2.62 = 4.58 N s, crate 2.29 m/s along −Z and 2.75 rad/s (0.44 turns per second, a quarter
+  turn in about 0.57 s) about +Y; the projectile rebounds toward you at about 1.2 m/s. The mirrored
+  shot (start 0.2 m to the left; only in the test) spins the crate about −Y at the same rate.
+
+Stability reasoning: the documented guidance (`experimental/PHASE17_DESIGN.md`, "Units, conventions
+and stability limits") asks every body to move at most the smallest radius or half extent involved
+per step, here the projectile radius 0.25 m. A projectile moves 8 / 60 = 0.133 m per step. A crate
+corner moves at most |v| dt + |w| dt h √3 = 0.038 + 0.040 = 0.078 m per step after the off-center
+shot. CTest `test_street_crate` checks this bound on every step of both presets (largest measured
+0.133 m); the world does not enforce it.
+
+### Limits
+
+- Zero gravity: the crate and the projectiles float and fly in straight lines. Adding a crate to a
+  world with nonzero gravity is refused by the engine in this batch.
+- The crate ignores the road, the building, the floor and other crates: it passes through them
+  and drifts until you reset. Only projectiles (spheres) collide with the crate. Projectiles still
+  hit the road, the building and the floor.
+- Frictionless contact: the impulse acts only along the contact normal, so a projectile grazing a
+  face does not spin the crate; there is no damping, so the crate keeps its speed and spin forever.
+- Cube only: boxes with unequal sides are refused (they would need the gyroscopic term).
+- No crate commands or queries: the crate cannot be pushed, moved or found by a query; only
+  contacts with spheres change its motion.
+- No continuous collision detection: the speeds are chosen within the stability guidance instead.
+- Repeatability (the same shot after R, 1 or 2 gives the same result) is checked for the same
+  build and machine only; no cross-compiler or cross-platform claim.
+- CTest runs the scene headlessly (`test_street_crate`); the window itself is not run by CTest, and
+  launch smoke runs only check the exit code.
+
+### Your first crate shots (manual check)
+
+Launch with the command above and, without moving the camera, confirm:
+
+1. The crate floats above the grey road straight ahead, level with the camera, showing its blue
+   face with a vertical white band on the right part; the title reads `crate speed 0.00 m/s`,
+   `spin 0.00 rad/s` and `last shot none`.
+2. Press 1: a magenta projectile flies out under the crosshair and hits the middle of the blue face
+   about two thirds of a second later; the crate glides straight away from you without turning
+   (the blue face stays square-on and keeps shrinking), the projectile drifts slowly back toward you,
+   and the title shows about `2.40 m/s`, `spin 0.00 rad/s` and `last shot center`.
+3. Press 2: the scene resets and the same shot starts slightly to the right of center and hits the
+   right half of the blue face; the crate drifts away while turning so that its right side (red face)
+   swings away from you and its left side (cyan face) swings toward you, a quarter turn in about
+   half a second, so the cyan face faces you about 0.6 s after the hit.
+4. During shot 2 the title shows about `2.29 m/s`, `spin 2.75 rad/s (0.44 turns/s)` and
+   `last shot off-center`, and the crate keeps turning at that rate (a full turn in about 2.3 s).
+5. Press R, then 1 or 2 again (or press 1 or 2 directly): the crate returns to its start pose and
+   each shot repeats with the same result.
+
+To record the observation, write what you saw (each point confirmed or what differed, plus the date)
+under the Phase 23 MILESTONE M4a STATUS in `ROADMAP.txt` or in this section. Until a person has
+done that, the M4a manual visual check stays PENDING.

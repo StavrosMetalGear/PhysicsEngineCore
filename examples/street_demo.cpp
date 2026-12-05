@@ -11,8 +11,14 @@
 // same window, WGL setup, fixed-step loop, interpolation and drawing helpers; the scene, launch,
 // reset and stepping are the street_playground API that tests/test_street_playground.cpp runs.
 // Without --playground the program behaves as in M1.
+//
+// Milestone M4a: --crate switches to the rotating-crate scene (examples/street_crate.h): same window,
+// fixed-step loop, camera keys and drawing helpers; reset, the center and off-center presets, free
+// launches and stepping are the street_crate API that tests/test_street_crate.cpp runs. The crate is
+// drawn from the simulated state only (position lerp and quaternion nlerp between steps).
 
 #include "examples/street_asset.h"
+#include "examples/street_crate.h"
 #include "examples/street_demo_camera.h"
 #include "examples/street_playground.h"
 #include "experimental/SimulationWorld.h"
@@ -85,6 +91,15 @@ struct Demo {
 	float launchSpeed = street_playground::launchSpeedDefault;
 	const char* lastLaunch = "none";
 	long long autoLaunchFrame = -1; // -1: off; otherwise launch once when this frame is rendered
+	// Crate mode only (--crate); unused otherwise.
+	bool crate = false;
+	std::unique_ptr<street_crate::CrateScene> crateScene;
+	DynamicBoxBody cratePrevious{}; // before the last step (interpolation)
+	DynamicBoxBody crateCurrent{}; // after the last step or command
+	std::vector<SphereSnapshot> crateProjectilesPrevious;
+	std::vector<SphereSnapshot> crateProjectilesCurrent;
+	const char* crateLaunchNote = ""; // "" or " (blocked)" for the last launch attempt
+	int autoShot = 0; // --auto-shot: 0 none, 1 center (key 1), 2 off-center (key 2)
 };
 
 bool spawnA(Demo& demo)
@@ -395,6 +410,173 @@ bool playgroundKey(Demo& demo, WPARAM key, bool firstPress)
 	return true;
 }
 
+// ---- Crate mode (--crate). Scene, presets, launch, reset and stepping are street_crate calls. ----
+
+// Crate faces in the crate's local frame: six distinguishable colors, plus a white stripe that runs
+// around the local X axis (across +Y, +Z, -Y and -Z) off the face center, so the stripe crosses the
+// +Z face the starting camera sees and any quarter turn changes what is visible.
+constexpr std::array<float, 3> cratePosXColor{0.85f, 0.18f, 0.18f}; // red
+constexpr std::array<float, 3> crateNegXColor{0.15f, 0.72f, 0.78f}; // cyan
+constexpr std::array<float, 3> cratePosYColor{0.95f, 0.85f, 0.15f}; // yellow
+constexpr std::array<float, 3> crateNegYColor{0.45f, 0.28f, 0.70f}; // purple
+constexpr std::array<float, 3> cratePosZColor{0.18f, 0.38f, 0.90f}; // blue (faces the starting camera)
+constexpr std::array<float, 3> crateNegZColor{0.95f, 0.55f, 0.12f}; // orange
+constexpr std::array<float, 3> crateStripeColor{0.97f, 0.97f, 0.97f}; // white
+constexpr float crateStripeLow = 0.15f; // stripe spans local x in [low, high] * half extent
+constexpr float crateStripeHigh = 0.45f;
+constexpr float crateStripeLift = 1.004f; // stripe and edges sit just outside the faces (no z-fighting)
+static_assert(street_crate::cullDistance == street_playground::cullDistance, "drawGround uses the playground cull distance");
+
+bool refreshCrateBodies(Demo& demo)
+{
+	return demo.crateScene->crate(demo.crateCurrent) && demo.crateScene->projectiles(demo.crateProjectilesCurrent);
+}
+
+// Rebuilds the scene and restores the starting camera (R, and the first half of keys 1 and 2).
+bool resetCrate(Demo& demo, std::string& error)
+{
+	demo.crateProjectilesPrevious.clear();
+	demo.crateProjectilesCurrent.clear();
+	if (!demo.crateScene->reset(error)) return false;
+	demo.camera = street_crate::startCamera();
+	demo.crateLaunchNote = "";
+	demo.accumulator = 0.0;
+	demo.holdRemaining = 0.0; // no hold: the crate floats at rest until a shot
+	if (!refreshCrateBodies(demo)) {
+		error = "could not read the crate scene bodies";
+		return false;
+	}
+	demo.cratePrevious = demo.crateCurrent;
+	demo.crateProjectilesPrevious = demo.crateProjectilesCurrent;
+	return true;
+}
+
+// Shared by keys 1, 2 and Space: Blocked adds nothing and is shown in the title; Failed is an error.
+bool finishCrateLaunch(Demo& demo, street_crate::LaunchResult result)
+{
+	if (result == street_crate::LaunchResult::Failed) return false;
+	demo.crateLaunchNote = result == street_crate::LaunchResult::Blocked ? " (blocked)" : "";
+	demo.titleTimer = 0.0;
+	return refreshCrateBodies(demo);
+}
+
+// Key 1 (shot 1) and key 2 (shot 2), also used by --auto-shot: always from a reset scene and the
+// starting camera, so the two presets are repeatable from the keyboard.
+bool crateShot(Demo& demo, int shot)
+{
+	std::string error;
+	if (!resetCrate(demo, error)) return false;
+	return finishCrateLaunch(demo, shot == 1 ? demo.crateScene->fireCenter() : demo.crateScene->fireOffCenter());
+}
+
+bool stepCrate(Demo& demo)
+{
+	if (!demo.crateScene->step()) return false;
+	demo.cratePrevious = demo.crateCurrent;
+	demo.crateProjectilesPrevious.swap(demo.crateProjectilesCurrent);
+	return refreshCrateBodies(demo);
+}
+
+void drawCrateCube(float h)
+{
+	auto quad = [](const std::array<float, 3>& color, std::initializer_list<std::array<float, 3>> corners) {
+		glColor3f(color[0], color[1], color[2]);
+		for (const auto& c : corners) glVertex3f(c[0], c[1], c[2]);
+	};
+	glBegin(GL_QUADS);
+	quad(cratePosXColor, {{h, -h, -h}, {h, h, -h}, {h, h, h}, {h, -h, h}});
+	quad(crateNegXColor, {{-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}});
+	quad(cratePosYColor, {{-h, h, -h}, {-h, h, h}, {h, h, h}, {h, h, -h}});
+	quad(crateNegYColor, {{-h, -h, -h}, {h, -h, -h}, {h, -h, h}, {-h, -h, h}});
+	quad(cratePosZColor, {{-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}});
+	quad(crateNegZColor, {{-h, -h, -h}, {-h, h, -h}, {h, h, -h}, {h, -h, -h}});
+	// Stripe around the local X axis, lifted just outside the four faces it crosses.
+	const float s = h * crateStripeLift;
+	const float x0 = h * crateStripeLow;
+	const float x1 = h * crateStripeHigh;
+	quad(crateStripeColor, {{x0, s, -s}, {x0, s, s}, {x1, s, s}, {x1, s, -s}}); // +Y
+	quad(crateStripeColor, {{x0, -s, -s}, {x1, -s, -s}, {x1, -s, s}, {x0, -s, s}}); // -Y
+	quad(crateStripeColor, {{x0, -s, s}, {x1, -s, s}, {x1, s, s}, {x0, s, s}}); // +Z
+	quad(crateStripeColor, {{x0, -s, -s}, {x0, s, -s}, {x1, s, -s}, {x1, -s, -s}}); // -Z
+	glEnd();
+	// Dark edges.
+	glColor3f(0.08f, 0.08f, 0.08f);
+	glLineWidth(2.0f);
+	glBegin(GL_LINES);
+	for (int j = -1; j <= 1; j += 2) for (int k = -1; k <= 1; k += 2) {
+		glVertex3f(-s, j * s, k * s); glVertex3f(s, j * s, k * s);
+		glVertex3f(j * s, -s, k * s); glVertex3f(j * s, s, k * s);
+		glVertex3f(j * s, k * s, -s); glVertex3f(j * s, k * s, s);
+	}
+	glEnd();
+	glLineWidth(1.0f);
+}
+
+// The crate from the simulated state only: position lerp and orientation nlerp (normalized linear
+// interpolation, shorter path) between the last two steps, through street_crate::poseMatrix.
+void drawCrate(const Demo& demo, float alpha)
+{
+	const DynamicBoxBody& before = demo.cratePrevious;
+	const DynamicBoxBody& after = demo.crateCurrent;
+	street_demo::Vec3 position{};
+	for (std::size_t i = 0; i < 3; ++i) position[i] = before.position[i] + (static_cast<double>(after.position[i]) - before.position[i]) * alpha;
+	const std::array<double, 4> q = street_crate::nlerp(before.orientation, after.orientation, alpha);
+	const std::array<float, 4> orientation{static_cast<float>(q[0]), static_cast<float>(q[1]), static_cast<float>(q[2]), static_cast<float>(q[3])};
+	const street_demo::Matrix4 pose = street_crate::poseMatrix(orientation, position);
+	glPushMatrix();
+	glMultMatrixd(pose.data());
+	drawCrateCube(after.halfExtents[0]);
+	glPopMatrix();
+}
+
+void drawCrateProjectiles(const Demo& demo, float alpha)
+{
+	for (const auto& now : demo.crateProjectilesCurrent) {
+		std::array<float, 3> position = now.body.position;
+		for (const auto& before : demo.crateProjectilesPrevious) {
+			if (before.id != now.id) continue;
+			for (std::size_t i = 0; i < 3; ++i) position[i] = before.body.position[i] + (position[i] - before.body.position[i]) * alpha;
+			break;
+		}
+		glColor3f(projectileColor[0], projectileColor[1], projectileColor[2]);
+		glPushMatrix();
+		glTranslatef(position[0], position[1], position[2]);
+		drawSphere(now.body.radius);
+		glPopMatrix();
+	}
+}
+
+bool updateCrateTitle(HWND window, const Demo& demo)
+{
+	const DynamicBoxBody& c = demo.crateCurrent;
+	const double speed = std::sqrt(static_cast<double>(c.velocity[0]) * c.velocity[0] + static_cast<double>(c.velocity[1]) * c.velocity[1]
+		+ static_cast<double>(c.velocity[2]) * c.velocity[2]);
+	const double spin = std::sqrt(static_cast<double>(c.angularVelocity[0]) * c.angularVelocity[0]
+		+ static_cast<double>(c.angularVelocity[1]) * c.angularVelocity[1] + static_cast<double>(c.angularVelocity[2]) * c.angularVelocity[2]);
+	char text[400]{};
+	std::snprintf(text, sizeof(text),
+		"Street crate - crate speed %.2f m/s | spin %.2f rad/s (%.2f turns/s) | last shot %s%s | projectiles %zu/%zu"
+		" | 1 center shot, 2 off-center shot, Space launch, WASD move, PgUp/PgDn up/down, arrows look, R reset, Esc quit",
+		speed, spin, spin / (2.0 * pi), street_crate::shotName(demo.crateScene->lastShot()), demo.crateLaunchNote,
+		demo.crateScene->projectileIds().size(), street_crate::maxProjectiles);
+	return SetWindowTextA(window, text) != FALSE;
+}
+
+// Crate keys (WM_KEYDOWN, so only while the window has focus). False on an error.
+bool crateKey(Demo& demo, WPARAM key, bool firstPress)
+{
+	if (!firstPress) return true; // auto-repeat is ignored
+	if (key == '1') return crateShot(demo, 1);
+	if (key == '2') return crateShot(demo, 2);
+	if (key == VK_SPACE) return finishCrateLaunch(demo, demo.crateScene->launch(demo.camera));
+	if (key == 'R') {
+		std::string error;
+		if (!resetCrate(demo, error)) return false;
+		demo.titleTimer = 0.0;
+	}
+	return true;
+}
+
 bool render(HWND window, Demo& demo)
 {
 	if (!wglMakeCurrent(demo.dc, demo.context)) return false;
@@ -417,6 +599,7 @@ bool render(HWND window, Demo& demo)
 	// Visual boxes (no floor plane or grid: the world has no floor).
 	glDisable(GL_LIGHTING);
 	if (demo.playground) drawGround(); // playground only: its world keeps the Y=0 floor
+	if (demo.crate) drawGround(); // crate mode: its world also keeps the Y=0 floor (spheres only)
 	for (const auto& box : demo.asset.visualBoxes) {
 		std::array<float, 3> color{0.7f, 0.7f, 0.7f};
 		if (box.name == "Road") color = {0.55f, 0.55f, 0.57f};
@@ -430,10 +613,13 @@ bool render(HWND window, Demo& demo)
 	glEnable(GL_LIGHTING);
 	const float alpha = demo.holdRemaining > 0.0 ? 0.0f : static_cast<float>(std::clamp(demo.accumulator / fixedStep, 0.0, 1.0));
 	if (demo.playground) drawPlaygroundSpheres(demo, alpha);
+	if (demo.crate) drawCrateProjectiles(demo, alpha);
 	if (demo.a.id != invalidBodyId) drawBall(interpolate(demo.a, alpha), 0.12f, 0.35f, 0.92f);
 	if (demo.b.id != invalidBodyId) drawBall(interpolate(demo.b, alpha), 0.95f, 0.55f, 0.1f);
 	glDisable(GL_LIGHTING);
+	if (demo.crate) drawCrate(demo, alpha); // unlit: fixed face colors
 	if (demo.playground) drawCrosshair(width, height);
+	if (demo.crate) drawCrosshair(width, height);
 	if (SwapBuffers(demo.dc) == FALSE) return false;
 	++demo.framesRendered;
 	return true;
@@ -452,6 +638,7 @@ std::string touchingBoxName(const Demo& demo, const SphereBody& body)
 bool updateTitle(HWND window, const Demo& demo)
 {
 	if (demo.playground) return updatePlaygroundTitle(window, demo);
+	if (demo.crate) return updateCrateTitle(window, demo);
 	char text[256]{};
 	SphereBody a{};
 	if (!demo.world->getSphere(demo.a.id, a)) return false;
@@ -472,6 +659,7 @@ bool updateTitle(HWND window, const Demo& demo)
 bool stepOnce(Demo& demo)
 {
 	if (demo.playground) return stepPlayground(demo);
+	if (demo.crate) return stepCrate(demo);
 	if (!demo.world->step()) return false;
 	SphereBody body{};
 	if (!demo.world->getSphere(demo.a.id, body)) return false;
@@ -562,6 +750,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		const bool firstPress = (lParam & (static_cast<LPARAM>(1) << 30)) == 0;
 		if (wParam == VK_ESCAPE) DestroyWindow(window);
 		else if (demo->playground) { if (!playgroundKey(*demo, wParam, firstPress)) fail(window, *demo); }
+		else if (demo->crate) { if (!crateKey(*demo, wParam, firstPress)) fail(window, *demo); }
 		else if (wParam == 'R' && firstPress) { if (!resetScene(*demo)) fail(window, *demo); else demo->titleTimer = 0.0; }
 		else if (wParam == 'F' && firstPress) { if (!dropB(*demo)) fail(window, *demo); else demo->titleTimer = 0.0; }
 		return 0;
@@ -574,6 +763,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 		EndPaint(window, &paint);
 		if (!ok) fail(window, *demo);
 		else if (demo->playground && demo->framesRendered == demo->autoLaunchFrame && !launchShot(*demo)) fail(window, *demo);
+		else if (demo->crate && demo->framesRendered == demo->autoLaunchFrame && !crateShot(*demo, demo->autoShot)) fail(window, *demo);
 		else if (demo->exitAfterFrames >= 0 && demo->framesRendered >= demo->exitAfterFrames) DestroyWindow(window);
 		return 0;
 	}
@@ -602,6 +792,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 {
 	Demo demo;
 	std::string path = STREET_SEGMENT_GLB_PATH;
+	bool usageError = false;
 	for (int i = 1; i < __argc; ++i) {
 		const wchar_t* argument = __wargv[i];
 		if (std::wcscmp(argument, L"--exit-after-frames") == 0) {
@@ -624,16 +815,40 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 			}
 			demo.autoLaunchFrame = frame;
 			++i;
+		} else if (std::wcscmp(argument, L"--crate") == 0) {
+			demo.crate = true;
+		} else if (std::wcscmp(argument, L"--auto-shot") == 0) {
+			const wchar_t* value = i + 1 < __argc ? __wargv[i + 1] : L"";
+			if (std::wcscmp(value, L"center") == 0) demo.autoShot = 1;
+			else if (std::wcscmp(value, L"offcenter") == 0) demo.autoShot = 2;
+			else {
+				MessageBoxW(nullptr, L"--auto-shot needs center or offcenter.", L"Street demo error", MB_OK | MB_ICONERROR);
+				return 1;
+			}
+			++i;
 		} else if (i == 1) {
 			path = narrow(argument);
 		} else {
-			MessageBoxW(nullptr, L"Usage: street_demo.exe [path.glb] [--exit-after-frames N] [--playground [--auto-launch-frame N]]",
-				L"Street demo error", MB_OK | MB_ICONERROR);
-			return 1;
+			usageError = true;
+			break;
 		}
 	}
-	if (demo.autoLaunchFrame >= 0 && !demo.playground) {
-		MessageBoxW(nullptr, L"--auto-launch-frame needs --playground.", L"Street demo error", MB_OK | MB_ICONERROR);
+	if (usageError || (demo.playground && demo.crate)) {
+		MessageBoxW(nullptr, L"Usage: street_demo.exe [path.glb] [--exit-after-frames N] [--playground [--auto-launch-frame N]]"
+			L" [--crate [--auto-shot center|offcenter --auto-launch-frame N]] (--playground and --crate cannot be combined)",
+			L"Street demo error", MB_OK | MB_ICONERROR);
+		return 1;
+	}
+	if (demo.autoLaunchFrame >= 0 && !demo.playground && !demo.crate) {
+		MessageBoxW(nullptr, L"--auto-launch-frame needs --playground or --crate.", L"Street demo error", MB_OK | MB_ICONERROR);
+		return 1;
+	}
+	if (demo.autoShot != 0 && !demo.crate) {
+		MessageBoxW(nullptr, L"--auto-shot needs --crate.", L"Street demo error", MB_OK | MB_ICONERROR);
+		return 1;
+	}
+	if (demo.crate && (demo.autoShot != 0) != (demo.autoLaunchFrame >= 0)) {
+		MessageBoxW(nullptr, L"In --crate mode, --auto-shot and --auto-launch-frame are used together.", L"Street demo error", MB_OK | MB_ICONERROR);
 		return 1;
 	}
 
@@ -647,6 +862,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		demo.play = std::make_unique<street_playground::Playground>(demo.asset);
 		if (!resetPlayground(demo, error)) {
 			const std::string text = "Could not set up the collision playground:\n" + error;
+			MessageBoxA(nullptr, text.c_str(), "Street demo error", MB_OK | MB_ICONERROR);
+			return 1;
+		}
+	} else if (demo.crate) {
+		demo.crateScene = std::make_unique<street_crate::CrateScene>(demo.asset);
+		if (!resetCrate(demo, error)) {
+			const std::string text = "Could not set up the crate scene:\n" + error;
 			MessageBoxA(nullptr, text.c_str(), "Street demo error", MB_OK | MB_ICONERROR);
 			return 1;
 		}
